@@ -8,6 +8,7 @@ import { runDemoReminderJob } from './demoReminder.job.js';
 import { runTokenCleanupJob } from './tokenCleanup.job.js';
 import { runViewsRetentionJob } from './viewsRetention.job.js';
 import { runRatingResyncJob } from './ratingResync.job.js';
+import { runBlogPublishingJob } from './blogPublishing.job.js';
 import { startNotificationWorker, stopNotificationWorker } from '../modules/notifications/notification.worker.js';
 
 const KOLKATA_TIMEZONE = 'Asia/Kolkata';
@@ -22,6 +23,7 @@ export const CRON_SCHEDULES = {
   TOKEN_CLEANUP: '0 3 * * *',          // 3:00 AM Daily
   VIEWS_RETENTION: '30 4 * * 0',       // 4:30 AM Sunday
   RATING_RESYNC: '0 4 * * *',          // 4:00 AM Daily
+  BLOG_PUBLISHING: '*/5 * * * *',      // Every 5 minutes
 };
 
 const activeCronTasks = [];
@@ -41,6 +43,7 @@ export function initCronJobs() {
     { name: 'token_cleanup', cronExp: CRON_SCHEDULES.TOKEN_CLEANUP, runner: runTokenCleanupJob },
     { name: 'views_retention', cronExp: CRON_SCHEDULES.VIEWS_RETENTION, runner: runViewsRetentionJob },
     { name: 'rating_resync', cronExp: CRON_SCHEDULES.RATING_RESYNC, runner: runRatingResyncJob },
+    { name: 'blog_publishing', cronExp: CRON_SCHEDULES.BLOG_PUBLISHING, runner: runBlogPublishingJob },
   ];
 
   for (const job of jobsToSchedule) {

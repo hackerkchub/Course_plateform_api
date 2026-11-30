@@ -12,7 +12,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(5000),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  
+
   // Database configuration
   DB_HOST: z.string().min(1, 'DB_HOST is required').default('localhost'),
   DB_PORT: z.coerce.number().int().min(1).max(65535).default(3306),
@@ -32,6 +32,9 @@ const envSchema = z.object({
 
   // CORS and Frontend URL
   FRONTEND_URL: z.string().url('FRONTEND_URL must be a valid URL').default('http://localhost:3000'),
+
+  // Centralized Course / Website Public Base URL (Configurable for Phase 3B)
+  COURSE_SITE_URL: z.string().url('COURSE_SITE_URL must be a valid URL').optional(),
 
   // File Uploads
   UPLOAD_DIR: z.string().default('uploads'),
@@ -73,6 +76,7 @@ try {
       REFRESH_TOKEN_TTL: '30d',
       GOOGLE_CLIENT_ID: 'test_google_client_id.apps.googleusercontent.com',
       FRONTEND_URL: 'http://localhost:3000',
+      COURSE_SITE_URL: 'https://guidexa.com',
       UPLOAD_DIR: 'uploads',
       MAX_UPLOAD_MB: 10,
       SUPER_ADMIN_EMAIL: 'superadmin@courseplatform.com',

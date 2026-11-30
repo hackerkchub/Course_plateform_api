@@ -67,7 +67,11 @@ import instructorPortalRoutes from './modules/instructor-portal/instructor-porta
 import { publicContactRouter, adminContactRouter } from './modules/contact/contact.routes.js';
 import { notificationPublicRouter, notificationAdminRouter } from './modules/notifications/notification.routes.js';
 import { adminWhatsAppRouter } from './modules/whatsapp/whatsapp.routes.js';
-
+import {
+  blogPublicRoutes,
+  blogInstructorRoutes,
+  blogAdminRoutes,
+} from './modules/blogs/blog.routes.js';
 
 const app = express();
 
@@ -111,8 +115,10 @@ app.use('/api/search', searchRoutes);
 app.use('/api/instructors', instructorPublicRoutes);
 app.use('/api/contact', publicContactRouter);
 app.use('/api/notifications', notificationPublicRouter);
+app.use('/api/blogs', blogPublicRoutes);
 
 // Instructor Portal APIs
+app.use('/api/instructor/blogs', blogInstructorRoutes);
 app.use('/api/instructor', instructorPortalRoutes);
 
 // Student Me APIs
@@ -146,8 +152,8 @@ app.use('/api/admin/contacts', adminContactRouter);
 app.use('/api/admin/notifications', notificationAdminRouter);
 app.use('/api/admin/whatsapp', adminWhatsAppRouter);
 app.use('/api/admin/users/counsellors', counsellorAdminRoutes);
+app.use('/api/admin/blogs', blogAdminRoutes);
 app.use('/api/admin', analyticsAdminGeneralRoutes);
-
 
 // Placeholder root API info route
 app.get('/api', (req, res) => {
@@ -166,4 +172,3 @@ app.use(errorHandler);
 
 export { app };
 export default app;
-

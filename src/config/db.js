@@ -4,6 +4,7 @@ import logger from './logger.js';
 
 let pool = null;
 let isMockMode = false;
+let mockPoolInstance = null;
 
 export const ALLOWED_PRODUCTION_DATABASES = Object.freeze([
   'course_platform_db',
@@ -26,6 +27,10 @@ export function isAllowedDatabase(dbName, nodeEnv = env.NODE_ENV) {
 }
 
 function getPool() {
+  if (mockPoolInstance) {
+    return mockPoolInstance;
+  }
+
   if (isMockMode) {
     return null;
   }
@@ -127,8 +132,17 @@ async function closePool() {
   }
 }
 
+/**
+ * Sets a mock pool instance for isolated unit testing
+ * @param {object|null} customPool
+ */
+function setMockPool(customPool) {
+  mockPoolInstance = customPool;
+}
+
 export {
   getPool,
+  setMockPool,
   checkDbHealth,
   enableMockMode,
   disableMockMode,

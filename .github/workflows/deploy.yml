@@ -67,9 +67,15 @@ jobs:
             **/.git*/**
             **/.github/**
             **/node_modules/**
+            .env
+            .env.*
+            .env*
             **/.env
-            **/.env*
             **/.env.*
+            **/.env*
+            .htaccess
+            **/.htaccess
+            **/.htaccess*
             uploads/**
             logs/**
             coverage/**
@@ -132,10 +138,15 @@ jobs:
             **/.git*/**
             **/.github/**
             **/node_modules/**
+            .env
+            .env.*
+            .env*
             **/.env
-            **/.env*
             **/.env.*
+            **/.env*
+            .htaccess
             **/.htaccess
+            **/.htaccess*
             uploads/**
             logs/**
             coverage/**
