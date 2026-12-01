@@ -80,6 +80,8 @@ function buildNotificationPayload(eventType, eventData, recipientType) {
       break;
 
     case 'demo_booking_created':
+    case 'demo_scheduled':
+    case 'demo_booking_scheduled':
       subject = `Demo Class Scheduled: ${eventData.course_name}`;
       html = `
         <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
@@ -88,11 +90,27 @@ function buildNotificationPayload(eventType, eventData, recipientType) {
           <p>Your demo class for <strong>${eventData.course_name}</strong> has been booked successfully.</p>
           <p><strong>Date:</strong> ${eventData.demo_date || 'Upcoming'}</p>
           <p><strong>Time:</strong> ${eventData.demo_time || 'TBD'}</p>
+          ${eventData.meeting_link ? `<p><strong>Meeting Link:</strong> <a href="${eventData.meeting_link}" target="_blank">${eventData.meeting_link}</a></p>` : ''}
           <p style="font-size: 12px; color: #6b7280;">We look forward to meeting you!<br>${brand} Team</p>
         </div>
       `;
-      text = `Demo Class Scheduled!\nCourse: ${eventData.course_name}\nDate: ${eventData.demo_date || 'Upcoming'}\nTime: ${eventData.demo_time || 'TBD'}`;
+      text = `Demo Class Scheduled!\nCourse: ${eventData.course_name}\nDate: ${eventData.demo_date || 'Upcoming'}\nTime: ${eventData.demo_time || 'TBD'}${eventData.meeting_link ? `\nLink: ${eventData.meeting_link}` : ''}`;
       templateName = 'demo_booking_confirmation';
+      break;
+
+    case 'demo_completed':
+      subject = `Demo Class Completed: ${eventData.course_name}`;
+      html = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+          <h2 style="color: #16a34a;">Demo Session Completed</h2>
+          <p>Dear ${eventData.student_name || 'Learner'},</p>
+          <p>Thank you for attending the demo class for <strong>${eventData.course_name}</strong>.</p>
+          <p>We hope you had a great learning experience. You can now proceed to enroll in the full course or contact your counsellor with any questions.</p>
+          <p style="font-size: 12px; color: #6b7280;">Best regards,<br>${brand} Team</p>
+        </div>
+      `;
+      text = `Demo Class Completed for ${eventData.course_name}.\nThank you for attending! Contact admissions for enrollment details.`;
+      templateName = 'demo_completion_notice';
       break;
 
     case 'demo_booking_rescheduled':
@@ -136,11 +154,75 @@ function buildNotificationPayload(eventType, eventData, recipientType) {
 }
 
 /**
+ * Maps template variables into standard Meta WhatsApp parameter objects.
+ * Safe fallback for missing parameters without fabrication.
+ */
+export function buildWhatsAppParameters(templateName, eventData = {}) {
+  if (!templateName) return null;
+
+  switch (templateName) {
+    case 'demo_booking_confirmation':
+      return [
+        { type: 'text', text: String(eventData.student_name || 'Learner') },
+        { type: 'text', text: String(eventData.course_name || 'Course') },
+        { type: 'text', text: String(eventData.demo_date || 'Upcoming') },
+        { type: 'text', text: String(eventData.demo_time || 'TBD') },
+      ];
+    case 'demo_booking_rescheduled':
+      return [
+        { type: 'text', text: String(eventData.student_name || 'Learner') },
+        { type: 'text', text: String(eventData.course_name || 'Course') },
+        { type: 'text', text: String(eventData.demo_date || 'Upcoming') },
+        { type: 'text', text: String(eventData.demo_time || 'TBD') },
+      ];
+    case 'demo_booking_cancelled':
+      return [
+        { type: 'text', text: String(eventData.student_name || 'Learner') },
+        { type: 'text', text: String(eventData.course_name || 'Course') },
+      ];
+    case 'demo_completion_notice':
+      return [
+        { type: 'text', text: String(eventData.student_name || 'Learner') },
+        { type: 'text', text: String(eventData.course_name || 'Course') },
+      ];
+    case 'course_enrollment_confirmation':
+      return [
+        { type: 'text', text: String(eventData.student_name || 'Learner') },
+        { type: 'text', text: String(eventData.course_name || 'Course') },
+      ];
+    case 'course_enrollment_cancellation':
+      return [
+        { type: 'text', text: String(eventData.student_name || 'Learner') },
+        { type: 'text', text: String(eventData.course_name || 'Course') },
+      ];
+    case 'contact_query_alert':
+      return [
+        { type: 'text', text: String(eventData.name || 'User') },
+        { type: 'text', text: String(eventData.subject || 'Inquiry') },
+      ];
+    case 'course_inquiry_alert':
+      return [
+        { type: 'text', text: String(eventData.name || eventData.student_name || 'Student') },
+        { type: 'text', text: String(eventData.course_name || 'Course') },
+      ];
+    default:
+      return null;
+  }
+}
+
+/**
  * Emit a business event and queue notifications across configured channels
  */
 export async function emitNotificationEvent(eventType, eventData = {}) {
-  // 1. Fetch event settings
-  const setting = await repo.getSettingByEventType(eventType);
+  // 1. Fetch event settings (with safe alias fallback for demo_scheduled & demo_completed -> demo_booking_created)
+  let setting = await repo.getSettingByEventType(eventType);
+  if (!setting) {
+    if (eventType === 'demo_scheduled' || eventType === 'demo_booking_scheduled') {
+      setting = await repo.getSettingByEventType('demo_booking_created');
+    } else if (eventType === 'demo_completed') {
+      setting = await repo.getSettingByEventType('demo_booking_created');
+    }
+  }
   if (!setting) {
     console.log(`[Notification Warning] No settings configured for event: ${eventType}`);
     return [];
@@ -166,11 +248,19 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
     }
   }
 
-  // Counsellors
+  // Counsellors (targeted: notify ONLY the verified assigned counsellor, never broadcast)
   if (setting.notify_counsellor) {
-    const counsellors = await repo.getStaffRecipients(['counsellor']);
-    for (const c of counsellors) {
-      recipients.push({ type: 'counsellor', user_id: c.id, email: c.email, phone: c.phone });
+    const assignedCounsellorId = eventData.assigned_to || eventData.counsellor_id || null;
+    if (assignedCounsellorId) {
+      const counsellor = await repo.getCounsellorRecipient(assignedCounsellorId);
+      if (counsellor) {
+        recipients.push({
+          type: 'counsellor',
+          user_id: counsellor.id,
+          email: counsellor.email,
+          phone: counsellor.phone,
+        });
+      }
     }
   }
 
@@ -188,7 +278,7 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
   }
 
   // Student / Customer
-  if (setting.notify_student && (eventData.email || eventData.phone || eventData.user_id)) {
+  if (setting.notify_student && (eventData.email || eventData.student_email || eventData.phone || eventData.student_phone || eventData.user_id)) {
     recipients.push({
       type: 'student',
       user_id: eventData.user_id || null,
@@ -201,8 +291,18 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
   const queuedNotifications = [];
   const eventRef = eventData.event_id || eventData.contact_id || eventData.booking_id || eventData.demo_id || Date.now();
 
+  // Normalize schedule time for idempotency to ensure distinct schedule updates generate distinct keys
+  let scheduleKeyPart = '';
+  if (eventData.demo_date || eventData.scheduled_at) {
+    const rawTime = eventData.demo_date || eventData.scheduled_at;
+    const parsedTime = new Date(rawTime);
+    const normalizedTime = !isNaN(parsedTime.getTime()) ? parsedTime.getTime() : String(rawTime).trim().replace(/[^a-zA-Z0-9]/g, '');
+    scheduleKeyPart = `_${normalizedTime}`;
+  }
+
   for (const r of recipients) {
     const payload = buildNotificationPayload(eventType, eventData, r.type);
+    const parameters = buildWhatsAppParameters(payload.templateName, eventData);
 
     for (const ch of channels) {
       let recipientAddress = null;
@@ -212,7 +312,7 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
 
       if (!recipientAddress) continue; // No contact detail for this channel
 
-      const idempotencyKey = `${eventType}_${eventRef}_${ch}_${recipientAddress}`;
+      const idempotencyKey = `${eventType}_${eventRef}${scheduleKeyPart}_${ch}_${recipientAddress}`;
 
       const queued = await repo.queueNotification({
         idempotency_key: idempotencyKey,
@@ -227,6 +327,7 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
           subject: payload.subject,
           html: payload.html,
           text: payload.text,
+          parameters: parameters || null,
           eventData,
         },
       });
@@ -240,4 +341,5 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
 
 export default {
   emitNotificationEvent,
+  buildWhatsAppParameters,
 };

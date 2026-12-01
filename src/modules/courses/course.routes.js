@@ -1,5 +1,5 @@
 import express from 'express';
-import { validateBody, validateQuery } from '../../middleware/validate.js';
+import { validateBody, validateQuery, validateParams } from '../../middleware/validate.js';
 import { authenticate, optionalAuth } from '../../middleware/authenticate.js';
 import { authorize } from '../../middleware/authorize.js';
 import {
@@ -8,6 +8,19 @@ import {
   updateCourseStatusSchema,
   searchQuerySchema,
 } from './course.validation.js';
+import {
+  discoveryFeedQuerySchema,
+  recommendationQuerySchema,
+  discoveryQuerySchema,
+  courseIdOrSlugParamSchema,
+} from '../discovery/discovery.validation.js';
+import {
+  getPersonalizedRecommendations,
+  getPopularCourses,
+  getTrendingCourses,
+  getRelatedCourses,
+} from '../discovery/discovery.controller.js';
+import { searchClickRoutes } from '../search-telemetry/search-telemetry.routes.js';
 import {
   getCourses,
   getCourseBySlug,
@@ -23,12 +36,20 @@ import {
 
 // Public router mounted at /api/courses
 const publicRouter = express.Router();
+
+// Phase 5: Course Discovery & Recommendations (Must be declared before /:slug to prevent route collision)
+publicRouter.get('/recommendations', optionalAuth, validateQuery(recommendationQuerySchema), getPersonalizedRecommendations);
+publicRouter.get('/popular', validateQuery(discoveryQuerySchema), getPopularCourses);
+publicRouter.get('/trending', validateQuery(discoveryQuerySchema), getTrendingCourses);
+publicRouter.get('/:idOrSlug/related', validateParams(courseIdOrSlugParamSchema), getRelatedCourses);
+
 publicRouter.get('/', optionalAuth, getCourses);
 publicRouter.get('/:slug', optionalAuth, getCourseBySlug);
 
 // Search router mounted at /api/search
 const searchRouter = express.Router();
-searchRouter.get('/', validateQuery(searchQuerySchema), search);
+searchRouter.get('/', optionalAuth, validateQuery(searchQuerySchema), search);
+searchRouter.use('/clicks', searchClickRoutes);
 
 // Admin router mounted at /api/admin/courses
 const adminRouter = express.Router();

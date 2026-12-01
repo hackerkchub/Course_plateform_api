@@ -136,10 +136,17 @@ export async function getWhatsAppConsentStatus(req, res, next) {
     if (!phone) {
       return res.status(400).json({ success: false, message: 'Phone number is required' });
     }
-    const consent = await repo.getWhatsAppConsent(phone);
+    const cleanPhone = String(phone).replace(/[^0-9]/g, '');
+    const consent = await repo.getWhatsAppConsent(cleanPhone);
+    const isOptedIn = Boolean(consent && consent.status === 'opted_in');
+
     res.json({
       success: true,
-      data: consent || { phone, status: 'pending', is_opted_in: false },
+      data: {
+        phone: cleanPhone,
+        status: isOptedIn ? 'opted_in' : (consent?.status || 'pending'),
+        is_opted_in: isOptedIn,
+      },
     });
   } catch (error) {
     next(error);

@@ -1,6 +1,22 @@
 import { sendSuccess, sendPaginated } from '../../utils/response.js';
+import logger from '../../config/logger.js';
 import * as service from './blog.service.js';
 import * as repo from './blog.repository.js';
+
+function logAdminBlogError(action, req, error) {
+  if (!error?.statusCode) {
+    logger.error({
+      msg: `[AdminBlogController] ${action} failed`,
+      error: error?.message,
+      code: error?.code || undefined,
+      errno: error?.errno || undefined,
+      sqlState: error?.sqlState || undefined,
+      url: req.originalUrl,
+      method: req.method,
+      adminId: req.user?.id || null,
+    });
+  }
+}
 
 /**
  * ---------------------------------------------------------------------------
@@ -177,6 +193,7 @@ export async function getAdminBlogs(req, res, next) {
     const result = await repo.listAdminBlogs(req.query);
     return sendPaginated(res, result.items, result.page, result.limit, result.total, 200);
   } catch (error) {
+    logAdminBlogError('getAdminBlogs', req, error);
     next(error);
   }
 }
@@ -288,6 +305,7 @@ export async function getAdminCategories(req, res, next) {
     const categories = await service.getCategoriesService(true);
     return sendSuccess(res, 'Categories retrieved successfully', categories, 200);
   } catch (error) {
+    logAdminBlogError('getAdminCategories', req, error);
     next(error);
   }
 }
@@ -360,6 +378,7 @@ export async function getAdminBlogAuthors(req, res, next) {
     const authors = await service.getAdminBlogAuthorsService();
     return sendSuccess(res, 'Blog authors retrieved successfully', authors, 200);
   } catch (error) {
+    logAdminBlogError('getAdminBlogAuthors', req, error);
     next(error);
   }
 }

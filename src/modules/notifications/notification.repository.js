@@ -341,6 +341,23 @@ export async function getStaffRecipients(roles = ['super_admin', 'admin', 'couns
 }
 
 /**
+ * Fetch a specific active counsellor by user ID (targeted recipient resolution)
+ */
+export async function getCounsellorRecipient(userId) {
+  if (!userId) return null;
+  const pool = getPool();
+  const [rows] = await pool.query(
+    "SELECT id, name, email, phone, role FROM users WHERE id = ? AND role = 'counsellor' AND status = 'active'",
+    [userId]
+  );
+  if (rows.length === 0) return null;
+  return {
+    ...rows[0],
+    id: Number(rows[0].id),
+  };
+}
+
+/**
  * Fetch course instructors for recipient resolution
  */
 export async function getCourseInstructorRecipients(courseId) {
@@ -371,5 +388,6 @@ export default {
   recordWhatsAppConsent,
   recordWhatsAppOptOut,
   getStaffRecipients,
+  getCounsellorRecipient,
   getCourseInstructorRecipients,
 };

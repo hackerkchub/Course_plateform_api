@@ -49,10 +49,13 @@ function errorHandler(err, req, res, next) {
   }
 
   // 5. Unhandled internal server error (500)
-  // Log complete error details with stack trace internally
+  // Log complete error details with stack trace and SQL diagnostics internally
   logger.error({
     msg: 'Unhandled internal error',
     error: err.message,
+    code: err.code || undefined,
+    errno: err.errno || undefined,
+    sqlState: err.sqlState || undefined,
     stack: err.stack,
     url: req.originalUrl,
     method: req.method,

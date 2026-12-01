@@ -27,18 +27,23 @@ export async function findCategoryBySlug(slug, connection = null) {
 export async function listCategories(includeInactive = false, connection = null) {
   const db = connection || getPool();
   let sql = `
-    SELECT bc.*, COUNT(b.id) AS blog_count
+    SELECT bc.*, COALESCE(bc_counts.blog_count, 0) AS blog_count
     FROM blog_categories bc
-    LEFT JOIN blogs b ON b.category_id = bc.id 
-      AND b.status = 'published' 
-      AND (b.published_at <= NOW() OR b.published_at IS NULL)
-      AND b.deleted_at IS NULL
+    LEFT JOIN (
+      SELECT category_id, COUNT(*) AS blog_count
+      FROM blogs
+      WHERE status = 'published'
+        AND (published_at <= NOW() OR published_at IS NULL)
+        AND deleted_at IS NULL
+        AND category_id IS NOT NULL
+      GROUP BY category_id
+    ) bc_counts ON bc_counts.category_id = bc.id
   `;
   const params = [];
   if (!includeInactive) {
     sql += ' WHERE bc.is_active = 1 ';
   }
-  sql += ' GROUP BY bc.id ORDER BY bc.display_order ASC, bc.name ASC';
+  sql += ' ORDER BY bc.display_order ASC, bc.name ASC';
 
   const [rows] = await db.query(sql, params);
   return rows.map(r => ({
@@ -166,7 +171,7 @@ export async function listPopularTags(limit = 20, connection = null) {
        AND b.status = 'published' 
        AND (b.published_at <= NOW() OR b.published_at IS NULL)
        AND b.deleted_at IS NULL
-     GROUP BY bt.id
+     GROUP BY bt.id, bt.name, bt.slug
      ORDER BY blog_count DESC, bt.name ASC
      LIMIT ?`,
     [Number(limit)]
@@ -199,7 +204,7 @@ export async function listAdminTags(params = {}, connection = null) {
      FROM blog_tags bt
      LEFT JOIN blog_tag_relations btr ON btr.tag_id = bt.id
      ${where}
-     GROUP BY bt.id
+     GROUP BY bt.id, bt.name, bt.slug, bt.created_at
      ORDER BY bt.name ASC
      LIMIT ? OFFSET ?`,
     [...queryParams, limit, offset]
@@ -209,7 +214,7 @@ export async function listAdminTags(params = {}, connection = null) {
     items: rows.map(r => ({
       ...r,
       blog_count: Number(r.blog_count || 0),
-      created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      created_at: toIsoOrNull(r.created_at) ?? String(r.created_at),
     })),
     total,
     page,
@@ -225,14 +230,15 @@ export async function findTagById(id, connection = null) {
      FROM blog_tags bt
      LEFT JOIN blog_tag_relations btr ON btr.tag_id = bt.id
      WHERE bt.id = ?
-     GROUP BY bt.id LIMIT 1`,
+     GROUP BY bt.id, bt.name, bt.slug, bt.created_at
+     LIMIT 1`,
     [Number(id)]
   );
   if (!rows[0]) return null;
   return {
     ...rows[0],
     blog_count: Number(rows[0].blog_count || 0),
-    created_at: rows[0].created_at instanceof Date ? rows[0].created_at.toISOString() : String(rows[0].created_at),
+    created_at: toIsoOrNull(rows[0].created_at) ?? String(rows[0].created_at),
   };
 }
 
@@ -297,9 +303,9 @@ const BLOG_BASE_SELECT = `
     u.name AS author_name,
     u.email AS author_email,
     u.avatar_url AS author_avatar,
-    ins.name AS instructor_name,
-    ins.designation AS instructor_designation,
-    ins.photo_url AS instructor_photo,
+    COALESCE(ins.name, ins_u.name) AS instructor_name,
+    COALESCE(ins.designation, ins_u.designation) AS instructor_designation,
+    COALESCE(ins.photo_url, ins_u.photo_url) AS instructor_photo,
     b.status,
     b.is_featured,
     b.reading_time_minutes,
@@ -322,7 +328,8 @@ const BLOG_BASE_SELECT = `
   FROM blogs b
   LEFT JOIN blog_categories bc ON bc.id = b.category_id
   LEFT JOIN users u ON u.id = b.author_id
-  LEFT JOIN instructors ins ON ins.id = b.instructor_id OR (b.author_type = 'instructor' AND ins.user_id = b.author_id)
+  LEFT JOIN instructors ins ON ins.id = b.instructor_id
+  LEFT JOIN instructors ins_u ON b.instructor_id IS NULL AND b.author_type = 'instructor' AND ins_u.user_id = b.author_id
   LEFT JOIN users rev ON rev.id = b.reviewed_by
 `;
 
@@ -791,8 +798,9 @@ export async function listAdminBlogAuthors(connection = null) {
   const [rows] = await db.query(
     `SELECT DISTINCT u.id, u.name, u.email, u.avatar_url AS avatar
      FROM users u
-     JOIN blogs b ON b.author_id = u.id
+     INNER JOIN blogs b ON b.author_id = u.id
      WHERE b.deleted_at IS NULL
+       AND u.deleted_at IS NULL
      ORDER BY u.name ASC`
   );
   return rows.map(r => ({
@@ -801,6 +809,15 @@ export async function listAdminBlogAuthors(connection = null) {
     email: r.email,
     avatar: r.avatar,
   }));
+}
+
+/**
+ * Safely converts a database date/timestamp value to ISO string, returning null on invalid/zero dates.
+ */
+function toIsoOrNull(value) {
+  if (!value) return null;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
 /**
@@ -841,13 +858,13 @@ function formatBlogRow(row) {
     reading_time_minutes: Number(row.reading_time_minutes || 5),
     view_count: Number(row.view_count || 0),
     share_count: Number(row.share_count || 0),
-    published_at: row.published_at ? new Date(row.published_at).toISOString() : null,
-    scheduled_publish_at: row.scheduled_publish_at ? new Date(row.scheduled_publish_at).toISOString() : null,
+    published_at: toIsoOrNull(row.published_at),
+    scheduled_publish_at: toIsoOrNull(row.scheduled_publish_at),
     reviewed_by: row.reviewed_by ? {
       id: Number(row.reviewed_by),
       name: row.reviewer_name,
     } : null,
-    reviewed_at: row.reviewed_at ? new Date(row.reviewed_at).toISOString() : null,
+    reviewed_at: toIsoOrNull(row.reviewed_at),
     rejection_reason: row.rejection_reason,
     seo: {
       title: row.seo_title || row.title,
@@ -856,7 +873,7 @@ function formatBlogRow(row) {
       canonical_url: row.canonical_url,
       og_image_url: row.og_image_url || row.featured_image,
     },
-    created_at: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
-    updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+    created_at: toIsoOrNull(row.created_at) ?? String(row.created_at),
+    updated_at: toIsoOrNull(row.updated_at) ?? String(row.updated_at),
   };
 }

@@ -5,15 +5,16 @@ import tls from 'node:tls';
  * Clean built-in Node.js SMTP transport with mock fallback.
  * Zero npm package dependencies.
  */
-export async function sendEmail({ to, subject, html, text }) {
-  const host = process.env.SMTP_HOST;
-  const port = Number(process.env.SMTP_PORT) || 587;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  const from = process.env.SMTP_FROM || 'noreply@courseplatform.com';
+export async function sendEmail({ to, subject, html, text }, options = {}) {
+  const host = options.host || process.env.SMTP_HOST;
+  const port = options.port !== undefined ? Number(options.port) : (Number(process.env.SMTP_PORT) || 587);
+  const user = options.user || process.env.SMTP_USER;
+  const pass = options.pass || process.env.SMTP_PASS;
+  const from = options.from || process.env.SMTP_FROM || 'noreply@courseplatform.com';
+  const bypassMock = Boolean(options.bypassMock);
 
   // Fallback to mock if SMTP credentials are not configured or in development/test
-  if (!host || !user || process.env.NODE_ENV === 'test' || process.env.MOCK_NOTIFICATIONS === 'true') {
+  if (!bypassMock && (!host || !user || process.env.NODE_ENV === 'test' || process.env.MOCK_NOTIFICATIONS === 'true')) {
     const mockId = `mock-mail-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
     console.log(`[SMTP MOCK] To: ${to} | Subject: "${subject}" | MockID: ${mockId}`);
     return { success: true, messageId: mockId, mock: true };
@@ -23,6 +24,7 @@ export async function sendEmail({ to, subject, html, text }) {
     let socket;
     let step = 0;
     let isTls = port === 465;
+    let generatedMessageId = null;
 
     function cleanup() {
       if (socket && !socket.destroyed) {
@@ -61,7 +63,8 @@ export async function sendEmail({ to, subject, html, text }) {
             step = 2;
             sendCommand('STARTTLS');
           } else {
-            step = 3;
+            // Direct TLS (port 465) or standard connection: Send AUTH LOGIN and wait for 334 Username challenge (step 4)
+            step = 4;
             sendCommand('AUTH LOGIN');
           }
           break;
@@ -78,11 +81,11 @@ export async function sendEmail({ to, subject, html, text }) {
             sendCommand(`EHLO ${host}`);
           });
           break;
-        case 3: // Authenticate - Username prompt
+        case 3: // Post-STARTTLS EHLO response received (port 587)
           step = 4;
           sendCommand('AUTH LOGIN');
           break;
-        case 4: // Send base64 username
+        case 4: // Username prompt received (334) -> Send base64 username
           step = 5;
           sendCommand(Buffer.from(user).toString('base64'));
           break;
@@ -105,12 +108,12 @@ export async function sendEmail({ to, subject, html, text }) {
         case 9: // Send message body
           step = 10;
           const bodyText = text || html?.replace(/<[^>]+>/g, '') || '';
-          const messageId = `<${Date.now()}.${Math.random().toString(36).substring(2)}@${host}>`;
+          generatedMessageId = `<${Date.now()}.${Math.random().toString(36).substring(2)}@${host}>`;
           const rawMessage = [
             `From: ${from}`,
             `To: ${to}`,
             `Subject: ${subject}`,
-            `Message-ID: ${messageId}`,
+            `Message-ID: ${generatedMessageId}`,
             'MIME-Version: 1.0',
             'Content-Type: text/html; charset=UTF-8',
             '',
@@ -123,8 +126,10 @@ export async function sendEmail({ to, subject, html, text }) {
           step = 11;
           sendCommand('QUIT');
           clearTimeout(timeout);
+          resolve({ success: true, messageId: generatedMessageId });
+          break;
+        case 11: // 221 Goodbye received
           cleanup();
-          resolve({ success: true, messageId });
           break;
       }
     }
@@ -134,7 +139,15 @@ export async function sendEmail({ to, subject, html, text }) {
       handleResponse(response);
     }
 
-    if (isTls) {
+    if (options.socket) {
+      socket = options.socket;
+      process.nextTick(() => {
+        socket.on('data', onData);
+        if (options.onConnect) {
+          options.onConnect(socket);
+        }
+      });
+    } else if (isTls) {
       socket = tls.connect(port, host, { rejectUnauthorized: false }, () => {
         socket.on('data', onData);
       });

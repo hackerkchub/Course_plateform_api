@@ -1,6 +1,7 @@
 import { recordAuditLog } from '../../utils/auditLogger.js';
 import { emitNotificationEvent } from '../notifications/notification.events.js';
 import {
+  getDbConnection,
   findCourseById,
   findDemoSettingsByCourseId,
   upsertDemoSettings,
@@ -36,6 +37,41 @@ const STATUS_RANK = {
   completed: 4,
   cancelled: 99,
 };
+
+/**
+ * Normalizes timestamps across MySQL strings, ISO strings, Date objects, and epoch numbers.
+ * Returns normalized epoch milliseconds (number) or null if invalid / empty / null.
+ */
+export function normalizeTimestamp(val) {
+  if (val === null || val === undefined || val === '') return null;
+  if (val instanceof Date) {
+    const t = val.getTime();
+    return Number.isFinite(t) ? t : null;
+  }
+  if (typeof val === 'number') {
+    return Number.isFinite(val) ? val : null;
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+
+    // Check direct parse
+    let parsed = new Date(trimmed);
+    let t = parsed.getTime();
+    if (Number.isFinite(t)) {
+      return t;
+    }
+
+    // If string is MySQL datetime "YYYY-MM-DD HH:mm:ss", replace space with "T"
+    const withT = trimmed.replace(' ', 'T');
+    parsed = new Date(withT);
+    t = parsed.getTime();
+    if (Number.isFinite(t)) {
+      return t;
+    }
+  }
+  return null;
+}
 
 /**
  * Service: Fetch current course demo settings
@@ -172,7 +208,7 @@ export async function submitDemoRequest(courseId, data, user, ip) {
   const randomPart = Math.floor(1000 + Math.random() * 9000);
   const referenceNo = `DEMO-${year}-${randomPart}`;
 
-  // Execute atomic transactional save (request + activity log + counter increment + notification)
+  // Execute atomic transactional save (request + activity log + counter increment)
   try {
     const result = await createDemoRequestTransaction({
       requestData: {
@@ -188,19 +224,6 @@ export async function submitDemoRequest(courseId, data, user, ip) {
         new_status: 'pending',
         note: 'Demo request submitted by student',
         performed_by: user.id,
-      },
-      notificationData: {
-        user_id: null,
-        type: 'demo_request_received',
-        channel: 'inapp',
-        recipient: 'admin',
-        payload: {
-          reference_no: referenceNo,
-          course_id: Number(courseId),
-          student_name: data.student_name,
-          email: data.email,
-          phone: data.phone,
-        },
       },
     });
 
@@ -314,83 +337,244 @@ export async function getAdminDemoRequestDetails(requestId) {
 }
 
 /**
- * Service: Admin / Counsellor update demo request
+ * Service: Admin / Counsellor update demo request (Transactional)
  */
-export async function updateAdminDemoRequest(requestId, data, user, ip) {
-  const current = await findDemoRequestById(requestId);
-  if (!current) {
-    throw new DemoServiceError('Demo request not found', 404);
-  }
+export async function updateAdminDemoRequest(requestId, data, user, ip, options = {}) {
+  const getConn = options.getConnection || getDbConnection;
+  const connection = options.connection || await getConn();
+  const shouldManageConnection = !options.connection;
+  let inTransaction = false;
 
-  // Status transition validation
-  if (data.status && data.status !== current.status) {
-    const oldRank = STATUS_RANK[current.status] || 0;
-    const newRank = STATUS_RANK[data.status] || 0;
-
-    // Rule: Reverting status backward is restricted to admin/super_admin
-    const isRevert = newRank < oldRank && data.status !== 'cancelled';
-    if (isRevert && user.role !== 'admin' && user.role !== 'super_admin') {
-      throw new DemoServiceError('Only administrators can revert demo request status', 403);
+  try {
+    if (shouldManageConnection) {
+      await connection.beginTransaction();
+      inTransaction = true;
     }
 
-    // Rule: scheduled status requires scheduled_at
-    if (data.status === 'scheduled' && !data.scheduled_at && !current.scheduled_at) {
-      throw new DemoServiceError('scheduled_at is required when status is scheduled', 400);
+    const fetchLead = options.findDemoRequestById || findDemoRequestById;
+    const current = await fetchLead(requestId, connection);
+    if (!current) {
+      throw new DemoServiceError('Demo request not found', 404);
+    }
+
+    // Check role authorization on assignment
+    if (data.assigned_to !== undefined && data.assigned_to !== current.assigned_to) {
+      if (user.role === 'counsellor') {
+        // Counsellor can only accept an unassigned lead for themselves
+        if (data.assigned_to !== user.id) {
+          throw new DemoServiceError('Counsellors cannot assign leads to other users', 403);
+        }
+        if (current.assigned_to && current.assigned_to !== user.id) {
+          throw new DemoServiceError('Only administrators can reassign leads assigned to other counsellors', 403);
+        }
+      } else if (user.role !== 'admin' && user.role !== 'super_admin') {
+        throw new DemoServiceError('Unauthorized to assign leads', 403);
+      }
+    }
+
+    // Shared-Pool Ownership Policy:
+    // 1. Counsellors may manage unassigned leads (collaborative shared pool).
+    // 2. Counsellors may manage leads assigned to themselves.
+    // 3. Counsellors may NOT manage leads assigned to another counsellor (IDOR protection).
+    if (user.role === 'counsellor') {
+      if (current.assigned_to && current.assigned_to !== user.id) {
+        throw new DemoServiceError('You cannot manage a lead assigned to another counsellor', 403);
+      }
+    }
+
+    // Status transition validation
+    if (data.status && data.status !== current.status) {
+      const oldRank = STATUS_RANK[current.status] || 0;
+      const newRank = STATUS_RANK[data.status] || 0;
+
+      // Rule: Reverting status backward is restricted to admin/super_admin
+      const isRevert = newRank < oldRank && data.status !== 'cancelled';
+      if (isRevert && user.role !== 'admin' && user.role !== 'super_admin') {
+        throw new DemoServiceError('Only administrators can revert demo request status', 403);
+      }
+
+      // Rule: scheduled status requires scheduled_at
+      if (data.status === 'scheduled' && !data.scheduled_at && !current.scheduled_at) {
+        throw new DemoServiceError('scheduled_at is required when status is scheduled', 400);
+      }
+    }
+
+    const doUpdate = options.updateDemoRequest || updateDemoRequest;
+    const updated = await doUpdate(requestId, data, connection);
+
+    // Activity log entries: separate distinct events for assignment and status
+    const assignmentChanged = data.assigned_to !== undefined && data.assigned_to !== current.assigned_to;
+    const statusChanged = data.status && data.status !== current.status;
+    const doCreateActivityLog = options.createActivityLog || createActivityLog;
+
+    // 1. Record distinct assignment / reassignment / unassignment activity
+    if (assignmentChanged) {
+      const isUnassign = data.assigned_to === null;
+      const action = isUnassign ? 'lead_unassigned' : 'lead_assigned';
+      let note;
+      if (isUnassign) {
+        note = current.assigned_to
+          ? `Lead unassigned from user #${current.assigned_to} by ${user.role}`
+          : `Lead unassigned by ${user.role}`;
+      } else {
+        note = current.assigned_to
+          ? `Lead reassigned from user #${current.assigned_to} to user #${data.assigned_to} by ${user.role}`
+          : `Lead assigned to user #${data.assigned_to} by ${user.role}`;
+      }
+
+      await doCreateActivityLog({
+        demoRequestId: requestId,
+        action,
+        oldStatus: current.status,
+        newStatus: current.status,
+        note,
+        performedBy: user.id,
+        connection,
+      });
+    }
+
+    // 2. Record distinct status transition activity
+    if (statusChanged) {
+      const note = data.admin_notes || `Status updated from ${current.status} to ${updated.status} by ${user.role}`;
+      await doCreateActivityLog({
+        demoRequestId: requestId,
+        action: 'status_updated',
+        oldStatus: current.status,
+        newStatus: updated.status,
+        note,
+        performedBy: user.id,
+        connection,
+      });
+    }
+
+    // 3. Record general update activity when neither assignment nor status changed
+    if (!assignmentChanged && !statusChanged) {
+      const otherFields = ['scheduled_at', 'meeting_link', 'follow_up_at', 'admin_notes', 'attended'];
+      const hasOtherChanges = otherFields.some((key) => {
+        if (data[key] === undefined) return false;
+        if (key === 'scheduled_at' || key === 'follow_up_at') {
+          return normalizeTimestamp(data[key]) !== normalizeTimestamp(current[key]);
+        }
+        return data[key] !== current[key];
+      });
+
+      if (hasOtherChanges) {
+        await doCreateActivityLog({
+          demoRequestId: requestId,
+          action: 'updated',
+          oldStatus: current.status,
+          newStatus: updated.status,
+          note: data.admin_notes || `Demo request updated by ${user.role}`,
+          performedBy: user.id,
+          connection,
+        });
+      }
+    }
+
+    // 4. Record staff audit snapshot in audit_logs on same transaction connection
+    const doRecordAuditLog = options.recordAuditLog || recordAuditLog;
+    await doRecordAuditLog({
+      actor_id: user.id,
+      action: 'demo_request.update',
+      entity_type: 'demo_request',
+      entity_id: requestId,
+      old_value: current,
+      new_value: updated,
+      ip_address: ip,
+      connection,
+    });
+
+    // 5. Commit transaction atomically
+    if (shouldManageConnection && inTransaction) {
+      await connection.commit();
+      inTransaction = false;
+    }
+
+    // 6. Post-commit notifications (executed outside transaction)
+    const isCancelled = updated.status === 'cancelled' && current.status !== 'cancelled';
+    const isCompleted = updated.status === 'completed' && current.status !== 'completed';
+    const prevScheduleTime = normalizeTimestamp(current.scheduled_at);
+    const newScheduleTime = normalizeTimestamp(data.scheduled_at);
+    const hadPreviousSchedule = prevScheduleTime !== null;
+    const hasNewSchedule = newScheduleTime !== null;
+    const scheduleChanged = hasNewSchedule && (!hadPreviousSchedule || newScheduleTime !== prevScheduleTime);
+
+    if (isCancelled) {
+      emitNotificationEvent('demo_booking_cancelled', {
+        demo_id: requestId,
+        course_id: current.course_id,
+        user_id: current.user_id,
+        student_name: current.student_name,
+        student_email: current.student_email || current.email,
+        student_phone: current.student_phone || current.phone,
+        course_name: current.course_name,
+        assigned_to: updated.assigned_to,
+        reason: data.admin_notes || 'Cancelled by administrator',
+      }).catch(err => console.error('[Notification Event Error] demo_booking_cancelled:', err.message));
+    } else if (isCompleted) {
+      emitNotificationEvent('demo_completed', {
+        demo_id: requestId,
+        course_id: current.course_id,
+        user_id: current.user_id,
+        student_name: current.student_name,
+        student_email: current.student_email || current.email,
+        student_phone: current.student_phone || current.phone,
+        course_name: current.course_name,
+        assigned_to: updated.assigned_to,
+      }).catch(err => console.error('[Notification Event Error] demo_completed:', err.message));
+    } else if (scheduleChanged) {
+      if (!hadPreviousSchedule) {
+        // Initial scheduling: scheduled_at was previously null and is now assigned
+        emitNotificationEvent('demo_scheduled', {
+          demo_id: requestId,
+          course_id: current.course_id,
+          user_id: current.user_id,
+          student_name: current.student_name,
+          student_email: current.student_email || current.email,
+          student_phone: current.student_phone || current.phone,
+          course_name: current.course_name,
+          demo_date: data.scheduled_at,
+          demo_time: data.scheduled_at,
+          meeting_link: updated.meeting_link || data.meeting_link || null,
+          assigned_to: updated.assigned_to,
+        }).catch(err => console.error('[Notification Event Error] demo_scheduled:', err.message));
+      } else {
+        // Rescheduling: scheduled_at already existed and has changed to a new slot
+        emitNotificationEvent('demo_booking_rescheduled', {
+          demo_id: requestId,
+          course_id: current.course_id,
+          user_id: current.user_id,
+          student_name: current.student_name,
+          student_email: current.student_email || current.email,
+          student_phone: current.student_phone || current.phone,
+          course_name: current.course_name,
+          demo_date: data.scheduled_at,
+          demo_time: data.scheduled_at,
+          meeting_link: updated.meeting_link || data.meeting_link || null,
+          assigned_to: updated.assigned_to,
+        }).catch(err => console.error('[Notification Event Error] demo_booking_rescheduled:', err.message));
+      }
+    }
+
+    return updated;
+  } catch (error) {
+    if (shouldManageConnection && inTransaction) {
+      try {
+        await connection.rollback();
+      } catch (rbError) {
+        console.error('[Transaction Rollback Error]:', rbError.message);
+      }
+    }
+    throw error;
+  } finally {
+    if (shouldManageConnection) {
+      try {
+        connection.release();
+      } catch (relError) {
+        console.error('[Connection Release Error]:', relError.message);
+      }
     }
   }
-
-  const updated = await updateDemoRequest(requestId, data);
-
-  // Activity log entry
-  const action = data.status && data.status !== current.status ? 'status_updated' : 'updated';
-  const note = data.admin_notes || `Demo request updated by ${user.role}`;
-
-  await createActivityLog({
-    demoRequestId: requestId,
-    action,
-    oldStatus: current.status,
-    newStatus: updated.status,
-    note,
-    performedBy: user.id,
-  });
-
-  // Audit log for staff operation
-  await recordAuditLog({
-    actor_id: user.id,
-    action: 'demo_request.update',
-    entity_type: 'demo_request',
-    entity_id: requestId,
-    old_value: current,
-    new_value: updated,
-    ip_address: ip,
-  });
-
-  if (updated.status === 'cancelled' && current.status !== 'cancelled') {
-    emitNotificationEvent('demo_booking_cancelled', {
-      demo_id: requestId,
-      course_id: current.course_id,
-      user_id: current.user_id,
-      student_name: current.student_name,
-      student_email: current.student_email || current.email,
-      student_phone: current.student_phone || current.phone,
-      course_name: current.course_name,
-      reason: data.admin_notes || 'Cancelled by administrator',
-    }).catch(err => console.error('[Notification Event Error] demo_booking_cancelled:', err.message));
-  } else if (data.scheduled_at && data.scheduled_at !== current.scheduled_at) {
-    emitNotificationEvent('demo_booking_rescheduled', {
-      demo_id: requestId,
-      course_id: current.course_id,
-      user_id: current.user_id,
-      student_name: current.student_name,
-      student_email: current.student_email || current.email,
-      student_phone: current.student_phone || current.phone,
-      course_name: current.course_name,
-      demo_date: data.scheduled_at,
-      demo_time: data.scheduled_at,
-    }).catch(err => console.error('[Notification Event Error] demo_booking_rescheduled:', err.message));
-  }
-
-  return updated;
 }
 
 /**
@@ -402,6 +586,16 @@ export async function bulkUpdateAdminDemoRequests({ ids, status, assigned_to, ad
   for (const id of ids) {
     const current = await findDemoRequestById(id);
     if (!current) continue;
+
+    // Role-based restrictions for bulk updates
+    if (user.role === 'counsellor') {
+      if (current.assigned_to && current.assigned_to !== user.id) {
+        continue; // Cannot bulk-update another counsellor's leads
+      }
+      if (assigned_to !== undefined && assigned_to !== user.id) {
+        continue; // Counsellors cannot assign leads to others
+      }
+    }
 
     if (status && status !== current.status) {
       const oldRank = STATUS_RANK[current.status] || 0;
@@ -450,6 +644,11 @@ export async function addAdminDemoNote(requestId, noteText, user, ip) {
   const current = await findDemoRequestById(requestId);
   if (!current) {
     throw new DemoServiceError('Demo request not found', 404);
+  }
+
+  // Counsellors cannot add notes to leads assigned to another counsellor
+  if (user.role === 'counsellor' && current.assigned_to && current.assigned_to !== user.id) {
+    throw new DemoServiceError('You cannot add notes to a lead assigned to another counsellor', 403);
   }
 
   const timestampStr = new Date().toISOString().slice(0, 19).replace('T', ' ');

@@ -19,7 +19,7 @@ function parsePagination(query = {}, defaultLimit = 12, maxLimit = 100) {
 
   const offset = (page - 1) * limit;
 
-  const allowedSorts = ['newest', 'popular', 'price_asc', 'price_desc', 'rating', 'name'];
+  const allowedSorts = ['newest', 'popular', 'price_asc', 'price_desc', 'rating', 'name', 'relevance'];
   let sort = query.sort && typeof query.sort === 'string' ? query.sort.toLowerCase() : 'newest';
   if (!allowedSorts.includes(sort)) {
     sort = 'newest';

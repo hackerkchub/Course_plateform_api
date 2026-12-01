@@ -19,15 +19,21 @@ const config = {
   multipleStatements: true,
 };
 
+const ALLOWED_DATABASES = Object.freeze([
+  'course_platform_db',
+  'softmaxs_course_platform_db',
+  'g9expert_course_plateform_db',
+]);
+
 async function runMigrations() {
   console.log('\n=============================================');
   console.log('   Course Platform Database Migration Runner ');
   console.log('=============================================\n');
 
-  // Safety check 1: Target database must strictly be course_platform_db
-  if (config.database !== 'course_platform_db') {
+  // Safety check 1: Target database must be in the approved database allowlist
+  if (!ALLOWED_DATABASES.includes(config.database)) {
     console.error(`❌ FATAL SAFETY ABORT: Configured database is '${config.database}'.`);
-    console.error(`   Migrations are restricted strictly to 'course_platform_db'.`);
+    console.error(`   Migrations are restricted strictly to: ${ALLOWED_DATABASES.join(', ')}.`);
     process.exit(1);
   }
 
@@ -39,8 +45,8 @@ async function runMigrations() {
     // Safety check 2: Verify active database from server session
     const [dbRows] = await connection.query('SELECT DATABASE() AS current_db');
     const activeDb = dbRows[0]?.current_db;
-    if (activeDb !== 'course_platform_db') {
-      console.error(`❌ FATAL SAFETY ABORT: Server session database is '${activeDb}'. Expected 'course_platform_db'.`);
+    if (!ALLOWED_DATABASES.includes(activeDb)) {
+      console.error(`❌ FATAL SAFETY ABORT: Server session database is '${activeDb}'. Expected one of: ${ALLOWED_DATABASES.join(', ')}.`);
       process.exit(1);
     }
     console.log(`Verified active database: ${activeDb}\n`);
@@ -100,15 +106,16 @@ async function runMigrations() {
       console.log(`\n🎉 Successfully applied ${appliedCount} migration file(s) in batch ${currentBatch}.`);
     }
 
-    // Report final table count in course_platform_db
-    const [tableRows] = await connection.query(`
-      SELECT table_name 
-      FROM information_schema.tables 
-      WHERE table_schema = 'course_platform_db' AND table_type = 'BASE TABLE' AND table_name != 'schema_migrations'
-      ORDER BY table_name ASC
-    `);
+    // Report final table count in target database
+    const [tableRows] = await connection.query(
+      `SELECT table_name 
+       FROM information_schema.tables 
+       WHERE table_schema = ? AND table_type = 'BASE TABLE' AND table_name != 'schema_migrations'
+       ORDER BY table_name ASC`,
+      [activeDb]
+    );
 
-    console.log(`\nVerified Table Count in 'course_platform_db': ${tableRows.length} tables (excluding schema_migrations)`);
+    console.log(`\nVerified Table Count in '${activeDb}': ${tableRows.length} tables (excluding schema_migrations)`);
 
     await connection.end();
     return { appliedCount, tableCount: tableRows.length, tables: tableRows.map(t => t.table_name) };

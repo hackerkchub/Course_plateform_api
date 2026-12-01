@@ -221,16 +221,21 @@ export async function createDemoRequest(data) {
   return findDemoRequestById(result.insertId);
 }
 
-export async function findDemoRequestById(id) {
+export async function getDbConnection() {
   const pool = getPool();
-  const [rows] = await pool.query(
+  return pool.getConnection();
+}
+
+export async function findDemoRequestById(id, connection = null) {
+  const client = connection || getPool();
+  const [rows] = await client.query(
     `SELECT 
       dr.*,
       c.course_name, c.slug AS course_slug, c.thumbnail_url AS course_thumbnail_url,
       u.name AS student_user_name,
       au.name AS assigned_user_name
      FROM demo_requests dr
-     JOIN courses c ON c.id = dr.course_id
+     LEFT JOIN courses c ON c.id = dr.course_id
      LEFT JOIN users u ON u.id = dr.user_id
      LEFT JOIN users au ON au.id = dr.assigned_to
      WHERE dr.id = ? AND dr.deleted_at IS NULL`,
@@ -243,9 +248,9 @@ export async function findDemoRequestById(id) {
     id: Number(r.id),
     reference_no: r.reference_no,
     course_id: Number(r.course_id),
-    course_name: r.course_name,
-    course_slug: r.course_slug,
-    course_thumbnail_url: r.course_thumbnail_url,
+    course_name: r.course_name || 'Archived / Unknown Course',
+    course_slug: r.course_slug || null,
+    course_thumbnail_url: r.course_thumbnail_url || null,
     user_id: Number(r.user_id),
     student_name: r.student_name,
     email: r.email,
@@ -289,7 +294,7 @@ export async function findDemoRequestsByUserId(userId) {
       c.thumbnail_url, dr.preferred_demo_type, dr.preferred_date, dr.preferred_time,
       dr.status, dr.scheduled_at, dr.meeting_link, dr.created_at
      FROM demo_requests dr
-     JOIN courses c ON c.id = dr.course_id
+     LEFT JOIN courses c ON c.id = dr.course_id
      WHERE dr.user_id = ? AND dr.deleted_at IS NULL
      ORDER BY dr.created_at DESC`,
     [userId]
@@ -299,9 +304,9 @@ export async function findDemoRequestsByUserId(userId) {
     id: Number(r.id),
     reference_no: r.reference_no,
     course_id: Number(r.course_id),
-    course_name: r.course_name,
-    course_slug: r.course_slug,
-    thumbnail_url: r.thumbnail_url,
+    course_name: r.course_name || 'Archived / Unknown Course',
+    course_slug: r.course_slug || null,
+    thumbnail_url: r.thumbnail_url || null,
     preferred_demo_type: r.preferred_demo_type,
     preferred_date: r.preferred_date,
     preferred_time: r.preferred_time,
@@ -312,8 +317,8 @@ export async function findDemoRequestsByUserId(userId) {
   }));
 }
 
-export async function updateDemoRequest(id, data) {
-  const pool = getPool();
+export async function updateDemoRequest(id, data, connection = null) {
+  const client = connection || getPool();
   const fields = [];
   const params = [];
 
@@ -357,17 +362,17 @@ export async function updateDemoRequest(id, data) {
     params.push(data.enrollment_id);
   }
 
-  if (fields.length === 0) return findDemoRequestById(id);
+  if (fields.length === 0) return findDemoRequestById(id, connection);
 
   fields.push('updated_at = NOW()');
   params.push(id);
 
-  await pool.query(
+  await client.query(
     `UPDATE demo_requests SET ${fields.join(', ')} WHERE id = ?`,
     params
   );
 
-  return findDemoRequestById(id);
+  return findDemoRequestById(id, connection);
 }
 
 export async function softDeleteDemoRequest(id) {
@@ -379,9 +384,9 @@ export async function softDeleteDemoRequest(id) {
   return result.affectedRows > 0;
 }
 
-export async function createActivityLog({ demoRequestId, action, oldStatus = null, newStatus = null, note = null, performedBy = null }) {
-  const pool = getPool();
-  const [result] = await pool.query(
+export async function createActivityLog({ demoRequestId, action, oldStatus = null, newStatus = null, note = null, performedBy = null, connection = null }) {
+  const client = connection || getPool();
+  const [result] = await client.query(
     `INSERT INTO demo_request_activity_log (
       demo_request_id, action, old_status, new_status, note, performed_by
     ) VALUES (?, ?, ?, ?, ?, ?)`,
@@ -518,7 +523,7 @@ export async function findFilteredDemoRequests(filters = {}) {
       c.course_name, c.slug AS course_slug,
       au.name AS assigned_user_name
      FROM demo_requests dr
-     JOIN courses c ON c.id = dr.course_id
+     LEFT JOIN courses c ON c.id = dr.course_id
      LEFT JOIN users au ON au.id = dr.assigned_to
      WHERE ${whereClause}
      ${orderBy}
@@ -530,7 +535,8 @@ export async function findFilteredDemoRequests(filters = {}) {
     id: Number(r.id),
     reference_no: r.reference_no,
     course_id: Number(r.course_id),
-    course_name: r.course_name,
+    course_name: r.course_name || 'Archived / Unknown Course',
+    course_slug: r.course_slug || null,
     student_name: r.student_name,
     email: r.email,
     phone: r.phone,
@@ -688,7 +694,7 @@ export async function createEnrollmentFromDemo(demoRequestId, courseId, userId, 
   }
 }
 
-export async function createDemoRequestTransaction({ requestData, activityLogData, notificationData }) {
+export async function createDemoRequestTransaction({ requestData, activityLogData, notificationData = null }) {
   const pool = getPool();
   const connection = await pool.getConnection();
 
@@ -794,21 +800,23 @@ export async function createDemoRequestTransaction({ requestData, activityLogDat
       ]
     );
 
-    // 7. Insert queued notification
-    const payloadJson = typeof notificationData.payload === 'object'
-      ? JSON.stringify(notificationData.payload)
-      : String(notificationData.payload);
-    await connection.query(
-      `INSERT INTO notifications (user_id, type, channel, recipient, payload, status)
-       VALUES (?, ?, ?, ?, ?, 'queued')`,
-      [
-        notificationData.user_id || null,
-        notificationData.type || 'demo_request_received',
-        notificationData.channel || 'inapp',
-        notificationData.recipient || 'admin',
-        payloadJson,
-      ]
-    );
+    // 7. Optional notification insertion (only if explicitly requested)
+    if (notificationData) {
+      const payloadJson = typeof notificationData.payload === 'object'
+        ? JSON.stringify(notificationData.payload)
+        : String(notificationData.payload);
+      await connection.query(
+        `INSERT INTO notifications (user_id, type, channel, recipient, payload, status)
+         VALUES (?, ?, ?, ?, ?, 'queued')`,
+        [
+          notificationData.user_id || null,
+          notificationData.type || 'demo_request_received',
+          notificationData.channel || 'inapp',
+          notificationData.recipient || 'admin',
+          payloadJson,
+        ]
+      );
+    }
 
     await connection.commit();
 
@@ -842,6 +850,7 @@ export async function queueNotification({ userId = null, type, channel = 'inapp'
 }
 
 export default {
+  getDbConnection,
   findCourseById,
   findDemoSettingsByCourseId,
   upsertDemoSettings,

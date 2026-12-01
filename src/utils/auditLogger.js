@@ -41,6 +41,19 @@ export async function createAuditLog({
 
     return result.insertId;
   } catch (error) {
+    if (connection) {
+      // In transaction-bound operations, audit logging failures must abort the transaction
+      // to prevent committed state changes with missing or desynchronized audit trails.
+      logger.error({
+        msg: 'Failed to record transaction-bound audit log, propagating error for transaction rollback',
+        action,
+        entity_type,
+        entity_id,
+        error: error.message,
+      });
+      throw error;
+    }
+
     // Log error but avoid failing the main operational transaction if audit insert fails
     logger.error({
       msg: 'Failed to record audit log',

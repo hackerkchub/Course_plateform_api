@@ -1,5 +1,8 @@
 import { sendSuccess, sendPaginated } from '../../utils/response.js';
 import { parsePagination } from '../../utils/pagination.js';
+import { recordSearchEventAsync, generateSearchId } from '../search-telemetry/search-telemetry.service.js';
+import { isValidSearchId } from '../../utils/privacySanitizer.js';
+import { SEARCH_ALGORITHM_VERSION } from '../../utils/searchNormalizer.js';
 import {
   getPublishedCourses,
   getCourseBySlug as getCourseBySlugService,
@@ -24,7 +27,35 @@ export async function getCourses(req, res, next) {
       sort: pagination.sort,
     };
 
+    const isSearchActive = Boolean(filters.search && typeof filters.search === 'string' && filters.search.trim().length > 0);
+    let searchId = null;
+    if (isSearchActive) {
+      const clientSearchId = req.headers['x-search-id'];
+      searchId = isValidSearchId(clientSearchId) ? clientSearchId : generateSearchId();
+      res.setHeader('X-Search-Id', searchId);
+    }
+
     const { courses, total, page, limit } = await getPublishedCourses(filters, req.user?.id);
+
+    if (isSearchActive) {
+      recordSearchEventAsync({
+        searchId,
+        userId: req.user?.id || null,
+        query: filters.search,
+        source: 'course_catalog',
+        resultsCount: total || 0,
+        page: pagination.page,
+        filtersApplied: {
+          category: filters.category || null,
+          subcategory: filters.subcategory || null,
+          level: filters.level || null,
+          is_free: filters.is_free !== undefined ? filters.is_free : null,
+          ranking_version: SEARCH_ALGORITHM_VERSION,
+        },
+        sortOption: pagination.sort || 'relevance',
+      });
+    }
+
     return sendPaginated(res, courses, page, limit, total, 200);
   } catch (error) {
     next(error);
@@ -61,11 +92,29 @@ export async function getCourseReviews(req, res, next) {
 export async function search(req, res, next) {
   try {
     const { q, type, limit } = req.query;
+    const clientSearchId = req.headers['x-search-id'];
+    const searchId = isValidSearchId(clientSearchId) ? clientSearchId : generateSearchId();
+    res.setHeader('X-Search-Id', searchId);
+
     const results = await searchCatalogService({
       q,
       type: type || 'all',
       limit: limit ? Number(limit) : 10,
     });
+
+    results.search_id = searchId;
+
+    recordSearchEventAsync({
+      searchId,
+      userId: req.user?.id || null,
+      query: q,
+      source: 'global_search',
+      resultsCount: results.courses?.length || 0,
+      page: 1,
+      filtersApplied: { type: type || 'all', ranking_version: SEARCH_ALGORITHM_VERSION },
+      sortOption: 'relevance',
+    });
+
     return sendSuccess(res, 'Search completed successfully', results, 200);
   } catch (error) {
     next(error);

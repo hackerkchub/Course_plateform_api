@@ -1,4 +1,4 @@
-import { getWhatsAppConsent } from '../notification.repository.js';
+import repo from '../notification.repository.js';
 
 /**
  * Meta WhatsApp Cloud API Transport with mandatory consent enforcement.
@@ -7,7 +7,7 @@ export async function sendWhatsAppMessage({ to, template, parameters, text }) {
   const cleanPhone = to.replace(/[^0-9+]/g, '');
 
   // 1. Mandatory Consent Check: Must be 'opted_in'
-  const consent = await getWhatsAppConsent(cleanPhone);
+  const consent = await repo.getWhatsAppConsent(cleanPhone);
   if (!consent || consent.status !== 'opted_in') {
     const errorMsg = `WhatsApp message suppressed: phone ${cleanPhone} has no opted_in consent (status: ${consent?.status || 'none'})`;
     console.warn(`[WhatsApp Guard] ${errorMsg}`);
@@ -16,16 +16,6 @@ export async function sendWhatsAppMessage({ to, template, parameters, text }) {
 
   const token = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
-
-  // 2. Mock mode if not configured or in test environment
-  if (!token || !phoneNumberId || process.env.NODE_ENV === 'test' || process.env.MOCK_NOTIFICATIONS === 'true') {
-    const mockId = `mock-wamid-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-    console.log(`[WhatsApp MOCK] To: ${cleanPhone} | Template: ${template || 'text'} | MockID: ${mockId}`);
-    return { success: true, messageId: mockId, mock: true };
-  }
-
-  // 3. Dispatch to Meta WhatsApp Cloud API
-  const url = `https://graph.facebook.com/v19.0/${phoneNumberId}/messages`;
 
   let bodyPayload;
   if (template) {
@@ -36,7 +26,9 @@ export async function sendWhatsAppMessage({ to, template, parameters, text }) {
       template: {
         name: template,
         language: { code: 'en_US' },
-        components: parameters ? [{ type: 'body', parameters }] : undefined,
+        components: (parameters && Array.isArray(parameters) && parameters.length > 0)
+          ? [{ type: 'body', parameters }]
+          : undefined,
       },
     };
   } else {
@@ -47,6 +39,16 @@ export async function sendWhatsAppMessage({ to, template, parameters, text }) {
       text: { body: text || '' },
     };
   }
+
+  // 2. Mock mode if not configured or in test environment
+  if (!token || !phoneNumberId || process.env.NODE_ENV === 'test' || process.env.MOCK_NOTIFICATIONS === 'true') {
+    const mockId = `mock-wamid-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+    console.log(`[WhatsApp MOCK] To: ${cleanPhone} | Template: ${template || 'text'} | MockID: ${mockId}`);
+    return { success: true, messageId: mockId, mock: true, bodyPayload };
+  }
+
+  // 3. Dispatch to Meta WhatsApp Cloud API
+  const url = `https://graph.facebook.com/v19.0/${phoneNumberId}/messages`;
 
   const response = await fetch(url, {
     method: 'POST',

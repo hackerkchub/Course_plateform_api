@@ -1,6 +1,7 @@
 import repo from './notification.repository.js';
 import { sendEmail } from './transports/smtp.transport.js';
 import { sendWhatsAppMessage } from './transports/whatsapp.transport.js';
+import { buildWhatsAppParameters } from './notification.events.js';
 
 let workerInterval = null;
 let isProcessing = false;
@@ -20,9 +21,14 @@ async function processNotification(item) {
         text: payload.text,
       });
     } else if (item.channel === 'whatsapp') {
+      const templateParams =
+        payload.parameters ||
+        (payload.eventData ? buildWhatsAppParameters(item.template_name, payload.eventData) : null);
+
       await sendWhatsAppMessage({
         to: item.recipient,
         template: item.template_name,
+        parameters: templateParams,
         text: payload.text,
       });
     } else if (item.channel === 'inapp') {

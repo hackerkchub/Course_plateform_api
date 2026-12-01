@@ -1,9 +1,366 @@
 import { getPool } from '../../config/db.js';
-import { interpolateWhatsAppMessage, buildClickToChatUrl, DEFAULT_MESSAGE_TEMPLATE } from '../whatsapp/whatsapp.service.js';
+import { interpolateWhatsAppMessage, buildClickToChatUrl, DEFAULT_MESSAGE_TEMPLATE, buildCourseUrl } from '../whatsapp/whatsapp.service.js';
+import { normalizeSearchQuery } from '../../utils/searchNormalizer.js';
 
-export async function findPublishedCourses(filters = {}, userId = null) {
-  const pool = getPool();
+/**
+ * Builds reusable SQL CASE relevance scoring expressions and WHERE candidate filter
+ * clauses with strictly bound parameterized placeholders.
+ * Phase 4.2: Integrated with Category, Subcategory, and Tag Semantic Relevance Ranking.
+ */
+export function buildSearchRankingExpressions(norm) {
+  if (!norm || !norm.normalizedQuery) {
+    return {
+      caseSql: '0',
+      caseParams: [],
+      whereSql: '1=1',
+      whereParams: [],
+      tokens: [],
+      aliasApplied: false,
+      canonicalQuery: '',
+      synonyms: [],
+    };
+  }
 
+  const {
+    normalizedQuery,
+    canonicalQuery,
+    aliasApplied,
+    synonyms,
+    tokens,
+    isSingleChar,
+    requiresWordBoundary,
+    slugTerm,
+  } = norm;
+
+  const caseConditions = [];
+  const caseParams = [];
+
+  // Tier 1: Exact title match to user's normalized query (Score 100)
+  caseConditions.push('WHEN LOWER(TRIM(co.course_name)) = ? THEN 100');
+  caseParams.push(normalizedQuery);
+
+  // Tier 1b: Exact title match to canonical alias or synonyms (Score 90)
+  const aliasExactTargets = [];
+  if (aliasApplied && canonicalQuery !== normalizedQuery) {
+    aliasExactTargets.push(canonicalQuery);
+  }
+  for (const syn of synonyms) {
+    if (syn !== normalizedQuery && !aliasExactTargets.includes(syn)) {
+      aliasExactTargets.push(syn);
+    }
+  }
+  if (aliasExactTargets.length > 0) {
+    caseConditions.push(`WHEN (${aliasExactTargets.map(() => 'LOWER(TRIM(co.course_name)) = ?').join(' OR ')}) THEN 90`);
+    caseParams.push(...aliasExactTargets);
+  }
+
+  // Tier 2: Title Prefix match (Score 80)
+  if (requiresWordBoundary) {
+    const prefixTerms = [normalizedQuery, ...aliasExactTargets];
+    const prefixClauses = [];
+    for (const term of prefixTerms) {
+      prefixClauses.push('LOWER(co.course_name) LIKE ?', 'LOWER(co.course_name) LIKE ?', 'LOWER(co.course_name) LIKE ?');
+      caseParams.push(`${term} %`, `${term}:%`, `${term}-%`);
+    }
+    caseConditions.push(`WHEN (${prefixClauses.join(' OR ')}) THEN 80`);
+  } else {
+    const prefixTerms = [normalizedQuery, ...aliasExactTargets];
+    const prefixClauses = prefixTerms.map(() => 'LOWER(co.course_name) LIKE ?');
+    caseConditions.push(`WHEN (${prefixClauses.join(' OR ')}) THEN 80`);
+    caseParams.push(...prefixTerms.map(t => `${t}%`));
+  }
+
+  // Tier 3: Title Phrase / Word match (Score 60)
+  if (requiresWordBoundary) {
+    const wordTerms = [normalizedQuery, ...aliasExactTargets];
+    const wordClauses = [];
+    for (const term of wordTerms) {
+      wordClauses.push('LOWER(co.course_name) LIKE ?', 'LOWER(co.course_name) LIKE ?');
+      caseParams.push(`% ${term} %`, `% ${term}`);
+    }
+    caseConditions.push(`WHEN (${wordClauses.join(' OR ')}) THEN 60`);
+  } else {
+    const phraseTerms = [normalizedQuery, ...aliasExactTargets];
+    const phraseClauses = phraseTerms.map(() => 'LOWER(co.course_name) LIKE ?');
+    caseConditions.push(`WHEN (${phraseClauses.join(' OR ')}) THEN 60`);
+    caseParams.push(...phraseTerms.map(t => `%${t}%`));
+  }
+
+  // Tier 4: Title Multi-token match (Score 40)
+  const hasMultipleTokens = tokens.length > 1;
+  if (hasMultipleTokens) {
+    caseConditions.push(`WHEN (${tokens.map(() => 'LOWER(co.course_name) LIKE ?').join(' AND ')}) THEN 40`);
+    caseParams.push(...tokens.map(t => `%${t}%`));
+  }
+
+  // Tier 5: Category Exact Match (Score 35)
+  const catExactTerms = [normalizedQuery, ...aliasExactTargets];
+  const catExactClauses = [];
+  for (const term of catExactTerms) {
+    catExactClauses.push('LOWER(TRIM(c.name)) = ?', 'LOWER(TRIM(c.slug)) = ?');
+    caseParams.push(term, term);
+  }
+  if (slugTerm && !catExactTerms.includes(slugTerm)) {
+    catExactClauses.push('LOWER(TRIM(c.slug)) = ?');
+    caseParams.push(slugTerm);
+  }
+  caseConditions.push(`WHEN (${catExactClauses.join(' OR ')}) THEN 35`);
+
+  // Tier 6: Subcategory Exact Match (Score 32)
+  const subExactTerms = [normalizedQuery, ...aliasExactTargets];
+  const subExactClauses = [];
+  for (const term of subExactTerms) {
+    subExactClauses.push('LOWER(TRIM(sc.name)) = ?', 'LOWER(TRIM(sc.slug)) = ?');
+    caseParams.push(term, term);
+  }
+  if (slugTerm && !subExactTerms.includes(slugTerm)) {
+    subExactClauses.push('LOWER(TRIM(sc.slug)) = ?');
+    caseParams.push(slugTerm);
+  }
+  caseConditions.push(`WHEN (${subExactClauses.join(' OR ')}) THEN 32`);
+
+  // Tier 7: Tag/Skill Exact Match (Score 30)
+  const tagExactTerms = [normalizedQuery, ...aliasExactTargets];
+  const tagExactClauses = tagExactTerms.map(() => 'LOWER(TRIM(ct.tag)) = ?');
+  caseConditions.push(`WHEN EXISTS(SELECT 1 FROM course_tags ct WHERE ct.course_id = co.id AND (${tagExactClauses.join(' OR ')})) THEN 30`);
+  caseParams.push(...tagExactTerms);
+
+  // Tier 8: Category Phrase Match (Score 25)
+  if (!isSingleChar) {
+    if (requiresWordBoundary) {
+      const catPhraseClauses = [];
+      for (const term of catExactTerms) {
+        catPhraseClauses.push('LOWER(c.name) LIKE ?', 'LOWER(c.name) LIKE ?', 'LOWER(c.name) LIKE ?');
+        caseParams.push(`${term} %`, `% ${term} %`, `% ${term}`);
+      }
+      caseConditions.push(`WHEN (${catPhraseClauses.join(' OR ')}) THEN 25`);
+    } else {
+      const catPhraseClauses = catExactTerms.map(() => 'LOWER(c.name) LIKE ?');
+      caseConditions.push(`WHEN (${catPhraseClauses.join(' OR ')}) THEN 25`);
+      caseParams.push(...catExactTerms.map(t => `%${t}%`));
+    }
+  }
+
+  // Tier 9: Subcategory Phrase Match (Score 22)
+  if (!isSingleChar) {
+    if (requiresWordBoundary) {
+      const subPhraseClauses = [];
+      for (const term of subExactTerms) {
+        subPhraseClauses.push('LOWER(sc.name) LIKE ?', 'LOWER(sc.name) LIKE ?', 'LOWER(sc.name) LIKE ?');
+        caseParams.push(`${term} %`, `% ${term} %`, `% ${term}`);
+      }
+      caseConditions.push(`WHEN (${subPhraseClauses.join(' OR ')}) THEN 22`);
+    } else {
+      const subPhraseClauses = subExactTerms.map(() => 'LOWER(sc.name) LIKE ?');
+      caseConditions.push(`WHEN (${subPhraseClauses.join(' OR ')}) THEN 22`);
+      caseParams.push(...subExactTerms.map(t => `%${t}%`));
+    }
+  }
+
+  // Tier 10: Tag/Skill Phrase Match (Score 20)
+  if (!isSingleChar) {
+    if (requiresWordBoundary) {
+      const tagPhraseClauses = [];
+      for (const term of tagExactTerms) {
+        tagPhraseClauses.push('LOWER(ct.tag) LIKE ?', 'LOWER(ct.tag) LIKE ?', 'LOWER(ct.tag) LIKE ?');
+        caseParams.push(`${term} %`, `% ${term} %`, `% ${term}`);
+      }
+      caseConditions.push(`WHEN EXISTS(SELECT 1 FROM course_tags ct WHERE ct.course_id = co.id AND (${tagPhraseClauses.join(' OR ')})) THEN 20`);
+    } else {
+      const tagPhraseClauses = tagExactTerms.map(() => 'LOWER(ct.tag) LIKE ?');
+      caseConditions.push(`WHEN EXISTS(SELECT 1 FROM course_tags ct WHERE ct.course_id = co.id AND (${tagPhraseClauses.join(' OR ')})) THEN 20`);
+      caseParams.push(...tagExactTerms.map(t => `%${t}%`));
+    }
+  }
+
+  // Tier 11: Slug Match (Score 15)
+  if (requiresWordBoundary) {
+    const slugTerms = [slugTerm || normalizedQuery, ...aliasExactTargets.map(a => a.replace(/[^a-z0-9+#.]+/g, '-'))];
+    const slugClauses = [];
+    for (const st of slugTerms) {
+      slugClauses.push('LOWER(co.slug) = ?', 'LOWER(co.slug) LIKE ?', 'LOWER(co.slug) LIKE ?', 'LOWER(co.slug) LIKE ?');
+      caseParams.push(st, `${st}-%`, `%-` + st + `-%`, `%-` + st);
+    }
+    caseConditions.push(`WHEN (${slugClauses.join(' OR ')}) THEN 15`);
+  } else {
+    const slugTerms = [slugTerm || normalizedQuery, ...aliasExactTargets.map(a => a.replace(/[^a-z0-9+#.]+/g, '-'))];
+    const slugClauses = slugTerms.map(() => 'LOWER(co.slug) LIKE ?');
+    caseConditions.push(`WHEN (${slugClauses.join(' OR ')}) THEN 15`);
+    caseParams.push(...slugTerms.map(st => `%${st}%`));
+  }
+
+  // Tier 12: Short Description Match (Score 10)
+  if (!isSingleChar) {
+    if (requiresWordBoundary) {
+      const descTerms = [normalizedQuery, ...aliasExactTargets];
+      const descClauses = [];
+      for (const term of descTerms) {
+        descClauses.push('LOWER(co.short_description) LIKE ?', 'LOWER(co.short_description) LIKE ?', 'LOWER(co.short_description) LIKE ?');
+        caseParams.push(`% ${term} %`, `${term} %`, `% ${term}`);
+      }
+      caseConditions.push(`WHEN (${descClauses.join(' OR ')}) THEN 10`);
+    } else {
+      const descTerms = [normalizedQuery, ...aliasExactTargets];
+      const descClauses = descTerms.map(() => 'LOWER(co.short_description) LIKE ?');
+      caseConditions.push(`WHEN (${descClauses.join(' OR ')}) THEN 10`);
+      caseParams.push(...descTerms.map(t => `%${t}%`));
+    }
+  }
+
+  // WHERE Clause (Candidate filter)
+  const whereClauses = [];
+  const whereParams = [];
+
+  if (isSingleChar) {
+    whereClauses.push(
+      'LOWER(TRIM(co.course_name)) = ?',
+      'LOWER(co.course_name) LIKE ?',
+      'LOWER(co.course_name) LIKE ?',
+      'LOWER(co.course_name) LIKE ?',
+      'LOWER(co.course_name) LIKE ?',
+      'LOWER(co.course_name) LIKE ?',
+      'LOWER(co.slug) = ?',
+      'LOWER(co.slug) LIKE ?',
+      'LOWER(co.slug) LIKE ?',
+      'LOWER(co.slug) LIKE ?'
+    );
+    whereParams.push(
+      normalizedQuery,
+      `${normalizedQuery} %`,
+      `${normalizedQuery}:%`,
+      `${normalizedQuery}-%`,
+      `% ${normalizedQuery} %`,
+      `% ${normalizedQuery}`,
+      slugTerm || normalizedQuery,
+      `${slugTerm || normalizedQuery}-%`,
+      `%-` + (slugTerm || normalizedQuery) + `-%`,
+      `%-` + (slugTerm || normalizedQuery)
+    );
+    // Category exact
+    whereClauses.push('LOWER(TRIM(c.name)) = ?', 'LOWER(TRIM(c.slug)) = ?');
+    whereParams.push(normalizedQuery, slugTerm || normalizedQuery);
+    // Subcategory exact
+    whereClauses.push('LOWER(TRIM(sc.name)) = ?', 'LOWER(TRIM(sc.slug)) = ?');
+    whereParams.push(normalizedQuery, slugTerm || normalizedQuery);
+    // Tag exact
+    whereClauses.push('EXISTS(SELECT 1 FROM course_tags ct WHERE ct.course_id = co.id AND LOWER(TRIM(ct.tag)) = ?)');
+    whereParams.push(normalizedQuery);
+  } else if (requiresWordBoundary) {
+    const boundaryTerms = [normalizedQuery, ...aliasExactTargets];
+    for (const term of boundaryTerms) {
+      whereClauses.push(
+        'LOWER(TRIM(co.course_name)) = ?',
+        'LOWER(co.course_name) LIKE ?',
+        'LOWER(co.course_name) LIKE ?',
+        'LOWER(co.course_name) LIKE ?',
+        'LOWER(co.course_name) LIKE ?',
+        'LOWER(co.short_description) LIKE ?',
+        'LOWER(co.short_description) LIKE ?',
+        'LOWER(co.short_description) LIKE ?',
+        'LOWER(TRIM(c.name)) = ?',
+        'LOWER(c.name) LIKE ?',
+        'LOWER(c.name) LIKE ?',
+        'LOWER(c.name) LIKE ?',
+        'LOWER(TRIM(sc.name)) = ?',
+        'LOWER(sc.name) LIKE ?',
+        'LOWER(sc.name) LIKE ?',
+        'LOWER(sc.name) LIKE ?'
+      );
+      whereParams.push(
+        term,
+        `${term} %`,
+        `${term}:%`,
+        `% ${term} %`,
+        `% ${term}`,
+        `% ${term} %`,
+        `${term} %`,
+        `% ${term}`,
+        term,
+        `${term} %`,
+        `% ${term} %`,
+        `% ${term}`,
+        term,
+        `${term} %`,
+        `% ${term} %`,
+        `% ${term}`
+      );
+    }
+    const st = slugTerm || normalizedQuery;
+    whereClauses.push(
+      'LOWER(co.slug) = ?',
+      'LOWER(co.slug) LIKE ?',
+      'LOWER(co.slug) LIKE ?',
+      'LOWER(co.slug) LIKE ?',
+      'LOWER(c.slug) = ?',
+      'LOWER(sc.slug) = ?'
+    );
+    whereParams.push(st, `${st}-%`, `%-` + st + `-%`, `%-` + st, st, st);
+
+    // Tag exact + boundary phrase
+    const tagConditions = [];
+    for (const term of boundaryTerms) {
+      tagConditions.push('LOWER(TRIM(ct.tag)) = ?', 'LOWER(ct.tag) LIKE ?', 'LOWER(ct.tag) LIKE ?', 'LOWER(ct.tag) LIKE ?');
+      whereParams.push(term, `${term} %`, `% ${term} %`, `% ${term}`);
+    }
+    whereClauses.push(`EXISTS(SELECT 1 FROM course_tags ct WHERE ct.course_id = co.id AND (${tagConditions.join(' OR ')}))`);
+
+    if (hasMultipleTokens) {
+      whereClauses.push(`(${tokens.map(() => 'LOWER(co.course_name) LIKE ?').join(' AND ')})`);
+      whereParams.push(...tokens.map(t => `%${t}%`));
+    }
+  } else {
+    const phraseTerms = [normalizedQuery, ...aliasExactTargets];
+    for (const term of phraseTerms) {
+      whereClauses.push(
+        'LOWER(co.course_name) LIKE ?',
+        'LOWER(co.short_description) LIKE ?',
+        'LOWER(c.name) LIKE ?',
+        'LOWER(sc.name) LIKE ?'
+      );
+      whereParams.push(`%${term}%`, `%${term}%`, `%${term}%`, `%${term}%`);
+    }
+    const slugTerms = [slugTerm || normalizedQuery, ...aliasExactTargets.map(a => a.replace(/[^a-z0-9+#.]+/g, '-'))];
+    for (const st of slugTerms) {
+      whereClauses.push('LOWER(co.slug) LIKE ?', 'LOWER(c.slug) LIKE ?', 'LOWER(sc.slug) LIKE ?');
+      whereParams.push(`%${st}%`, `%${st}%`, `%${st}%`);
+    }
+
+    // Tag phrase match
+    const tagConditions = phraseTerms.map(() => 'LOWER(ct.tag) LIKE ?');
+    whereClauses.push(`EXISTS(SELECT 1 FROM course_tags ct WHERE ct.course_id = co.id AND (${tagConditions.join(' OR ')}))`);
+    whereParams.push(...phraseTerms.map(t => `%${t}%`));
+
+    if (hasMultipleTokens) {
+      whereClauses.push(`(${tokens.map(() => 'LOWER(co.course_name) LIKE ?').join(' AND ')})`);
+      whereParams.push(...tokens.map(t => `%${t}%`));
+    }
+  }
+
+  const caseSql = `CASE
+          ${caseConditions.join('\n          ')}
+          ELSE 0
+        END`;
+  const whereSql = `(
+          ${whereClauses.join('\n          OR ')}
+        )`;
+
+  return {
+    caseSql,
+    caseParams,
+    whereSql,
+    whereParams,
+    tokens,
+    aliasApplied,
+    canonicalQuery,
+    synonyms,
+  };
+}
+
+/**
+ * Builds the parameterized SQL queries and parameter arrays for catalog course listing.
+ * Pure builder function enabling deterministic testing and SQL verification.
+ */
+export function buildPublishedCoursesQuery(filters = {}, userId = null) {
   const conditions = [
     "co.status = 'published'",
     'co.deleted_at IS NULL',
@@ -67,36 +424,67 @@ export async function findPublishedCourses(filters = {}, userId = null) {
     params.push(Number(filters.rating_min));
   }
 
-  if (filters.search) {
-    conditions.push('(co.course_name LIKE ? OR co.short_description LIKE ? OR co.slug LIKE ?)');
-    const term = `%${filters.search}%`;
-    params.push(term, term, term);
+  // Search relevance integration (Phase 4.1.3 & 4.2)
+  const searchNorm = filters.search ? normalizeSearchQuery(filters.search) : null;
+  const isSearchActive = Boolean(searchNorm && searchNorm.normalizedQuery);
+  let searchExpressions = null;
+
+  if (isSearchActive) {
+    searchExpressions = buildSearchRankingExpressions(searchNorm);
+    conditions.push(searchExpressions.whereSql);
+    params.push(...searchExpressions.whereParams);
   }
 
   const whereClause = conditions.join(' AND ');
 
-  let orderBy = 'ORDER BY co.published_at DESC';
-  if (filters.sort === 'popular') orderBy = 'ORDER BY co.total_views DESC, co.enrollment_count DESC';
-  if (filters.sort === 'price_asc') orderBy = 'ORDER BY COALESCE(co.offer_price, co.price) ASC';
-  if (filters.sort === 'price_desc') orderBy = 'ORDER BY COALESCE(co.offer_price, co.price) DESC';
-  if (filters.sort === 'rating') orderBy = 'ORDER BY co.rating_avg DESC, co.rating_count DESC';
-  if (filters.sort === 'name') orderBy = 'ORDER BY co.course_name ASC';
-
-  const [countRows] = await pool.query(
-    `SELECT COUNT(*) AS total 
-     FROM courses co
-     JOIN categories c ON c.id = co.category_id
-     JOIN subcategories sc ON sc.id = co.subcategory_id
-     WHERE ${whereClause}`,
-    params
-  );
-  const total = Number(countRows[0]?.total || 0);
+  let orderBy;
+  if (isSearchActive) {
+    if (filters.sort === 'newest') {
+      orderBy = 'ORDER BY relevance_score DESC, co.published_at DESC, co.id DESC';
+    } else if (filters.sort === 'popular') {
+      orderBy = 'ORDER BY relevance_score DESC, co.total_views DESC, co.enrollment_count DESC, co.id DESC';
+    } else if (filters.sort === 'price_asc') {
+      orderBy = 'ORDER BY relevance_score DESC, COALESCE(co.offer_price, co.price) ASC, co.id DESC';
+    } else if (filters.sort === 'price_desc') {
+      orderBy = 'ORDER BY relevance_score DESC, COALESCE(co.offer_price, co.price) DESC, co.id DESC';
+    } else if (filters.sort === 'rating') {
+      orderBy = 'ORDER BY relevance_score DESC, co.rating_avg DESC, co.rating_count DESC, co.id DESC';
+    } else if (filters.sort === 'name') {
+      orderBy = 'ORDER BY relevance_score DESC, co.course_name ASC, co.id DESC';
+    } else {
+      // Default or 'relevance'
+      orderBy = 'ORDER BY relevance_score DESC, co.enrollment_count DESC, co.published_at DESC, co.id DESC';
+    }
+  } else {
+    // Inactive search browsing: preserve existing sorting exactly
+    orderBy = 'ORDER BY co.published_at DESC';
+    if (filters.sort === 'popular') orderBy = 'ORDER BY co.total_views DESC, co.enrollment_count DESC';
+    if (filters.sort === 'price_asc') orderBy = 'ORDER BY COALESCE(co.offer_price, co.price) ASC';
+    if (filters.sort === 'price_desc') orderBy = 'ORDER BY COALESCE(co.offer_price, co.price) DESC';
+    if (filters.sort === 'rating') orderBy = 'ORDER BY co.rating_avg DESC, co.rating_count DESC';
+    if (filters.sort === 'name') orderBy = 'ORDER BY co.course_name ASC';
+  }
 
   const limit = filters.limit ? Math.min(Math.max(Number(filters.limit), 1), 100) : 12;
   const page = filters.page ? Math.max(Number(filters.page), 1) : 1;
   const offset = (page - 1) * limit;
 
-  const [courseRows] = await pool.query(`
+  const countSql = `SELECT COUNT(*) AS total 
+     FROM courses co
+     JOIN categories c ON c.id = co.category_id
+     JOIN subcategories sc ON sc.id = co.subcategory_id
+     WHERE ${whereClause}`;
+  const countParams = [...params];
+
+  const relevanceSelect = isSearchActive ? `${searchExpressions.caseSql} AS relevance_score,` : '';
+  const courseParams = [
+    ...(isSearchActive ? searchExpressions.caseParams : []),
+    ...params,
+    limit,
+    offset,
+  ];
+
+  const courseSql = `
     SELECT 
       co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url, co.alt_text,
       co.course_level, co.language, co.mode, co.duration_hours, co.total_lessons,
@@ -106,6 +494,7 @@ export async function findPublishedCourses(filters = {}, userId = null) {
       sc.name AS subcategory_name, sc.slug AS subcategory_slug,
       ins.id AS instructor_id, ins.name AS instructor_name, ins.photo_url AS instructor_photo_url,
       cds.demo_enabled,
+      ${relevanceSelect}
       (SELECT MIN(cb.start_date) FROM course_batches cb WHERE cb.course_id = co.id AND cb.start_date >= CURDATE() AND cb.status = 'open') AS next_batch_start,
       (SELECT SUM(cb.seats_available) FROM course_batches cb WHERE cb.course_id = co.id AND cb.start_date >= CURDATE() AND cb.status = 'open') AS total_seats_available,
       ${userId ? `EXISTS(SELECT 1 FROM wishlists w WHERE w.course_id = co.id AND w.user_id = ${Number(userId)})` : '0'} AS is_wishlisted,
@@ -118,7 +507,32 @@ export async function findPublishedCourses(filters = {}, userId = null) {
     WHERE ${whereClause}
     ${orderBy}
     LIMIT ? OFFSET ?
-  `, [...params, limit, offset]);
+  `;
+
+  return {
+    whereClause,
+    orderBy,
+    countSql,
+    countParams,
+    courseSql,
+    courseParams,
+    limit,
+    page,
+    offset,
+    isSearchActive,
+    searchNorm,
+    searchExpressions,
+  };
+}
+
+export async function findPublishedCourses(filters = {}, userId = null) {
+  const pool = getPool();
+  const queryData = buildPublishedCoursesQuery(filters, userId);
+
+  const [countRows] = await pool.query(queryData.countSql, queryData.countParams);
+  const total = Number(countRows[0]?.total || 0);
+
+  const [courseRows] = await pool.query(queryData.courseSql, queryData.courseParams);
 
   const courses = courseRows.map(c => {
     const priceNum = Number(c.price);
@@ -176,9 +590,9 @@ export async function findPublishedCourses(filters = {}, userId = null) {
   return {
     courses,
     total,
-    page,
-    limit,
-    totalPages: Math.ceil(total / limit) || 1,
+    page: queryData.page,
+    limit: queryData.limit,
+    totalPages: Math.ceil(total / queryData.limit) || 1,
   };
 }
 
@@ -400,7 +814,7 @@ export async function findCourseBySlug(slug, userId = null) {
         {
           courseName: course.course_name,
           courseCode: course.course_code,
-          courseUrl: `https://softmaxs.com/courses/${course.slug}`,
+          courseUrl: buildCourseUrl(course.slug),
         }
       );
       const clickToChatUrl = buildClickToChatUrl(contact.normalized_phone, message);
@@ -648,30 +1062,73 @@ export async function findCourseReviews(courseId, { page = 1, limit = 10, sort =
   };
 }
 
+export function buildCourseSearchQuery({ q, limit = 10 }) {
+  const norm = normalizeSearchQuery(q);
+  const searchLimit = Number.isInteger(Number(limit)) && Number(limit) > 0 ? Number(limit) : 10;
+
+  if (!norm.normalizedQuery) {
+    return {
+      sql: '',
+      params: [],
+      searchLimit,
+      tokens: [],
+      cleanQ: '',
+      normalized: norm,
+    };
+  }
+
+  const ranking = buildSearchRankingExpressions(norm);
+
+  const sql = `
+      SELECT 
+        co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url,
+        c.slug AS category_slug, sc.slug AS subcategory_slug,
+        ${ranking.caseSql} AS relevance_score
+      FROM courses co
+      JOIN categories c ON c.id = co.category_id
+      JOIN subcategories sc ON sc.id = co.subcategory_id
+      WHERE ${ranking.whereSql}
+        AND co.status = 'published' AND co.deleted_at IS NULL
+        AND c.status = 'active' AND c.deleted_at IS NULL
+        AND sc.status = 'active' AND sc.deleted_at IS NULL
+      ORDER BY 
+        relevance_score DESC,
+        co.enrollment_count DESC,
+        co.published_at DESC,
+        co.id DESC
+      LIMIT ?
+  `.trim();
+
+  const params = [...ranking.caseParams, ...ranking.whereParams, searchLimit];
+
+  return {
+    sql,
+    params,
+    searchLimit,
+    tokens: ranking.tokens,
+    cleanQ: norm.normalizedQuery,
+    normalized: norm,
+  };
+}
+
 export async function searchCatalog({ q, type = 'all', limit = 10 }) {
   const pool = getPool();
-  const searchTerm = `%${q}%`;
+  const norm = normalizeSearchQuery(q);
+  const searchLimit = Number.isInteger(Number(limit)) && Number(limit) > 0 ? Number(limit) : 10;
   const result = {
     courses: [],
     categories: [],
     subcategories: [],
   };
 
+  if (!norm.normalizedQuery) {
+    return result;
+  }
+
   // Search courses
   if (type === 'all' || type === 'course') {
-    const [courses] = await pool.query(`
-      SELECT 
-        co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url,
-        c.slug AS category_slug, sc.slug AS subcategory_slug
-      FROM courses co
-      JOIN categories c ON c.id = co.category_id
-      JOIN subcategories sc ON sc.id = co.subcategory_id
-      WHERE (co.course_name LIKE ? OR co.short_description LIKE ? OR co.slug LIKE ?)
-        AND co.status = 'published' AND co.deleted_at IS NULL
-        AND c.status = 'active' AND c.deleted_at IS NULL
-        AND sc.status = 'active' AND sc.deleted_at IS NULL
-      LIMIT ?
-    `, [searchTerm, searchTerm, searchTerm, limit]);
+    const queryData = buildCourseSearchQuery({ q: norm.normalizedQuery, limit: searchLimit });
+    const [courses] = await pool.query(queryData.sql, queryData.params);
 
     result.courses = courses.map(c => ({
       id: Number(c.id),
@@ -684,13 +1141,31 @@ export async function searchCatalog({ q, type = 'all', limit = 10 }) {
 
   // Search categories
   if (type === 'all' || type === 'category') {
-    const [categories] = await pool.query(`
-      SELECT id, name, slug, icon_url
-      FROM categories
-      WHERE (name LIKE ? OR description LIKE ? OR slug LIKE ?)
-        AND status = 'active' AND deleted_at IS NULL
-      LIMIT ?
-    `, [searchTerm, searchTerm, searchTerm, limit]);
+    let catSql;
+    let catParams;
+    if (norm.isSingleChar) {
+      catSql = `
+        SELECT id, name, slug, icon_url
+        FROM categories
+        WHERE (LOWER(name) = ? OR LOWER(slug) = ?)
+          AND status = 'active' AND deleted_at IS NULL
+        ORDER BY id ASC
+        LIMIT ?
+      `;
+      catParams = [norm.normalizedQuery, norm.normalizedQuery, searchLimit];
+    } else {
+      const searchTerm = `%${norm.normalizedQuery}%`;
+      catSql = `
+        SELECT id, name, slug, icon_url
+        FROM categories
+        WHERE (LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(slug) LIKE ?)
+          AND status = 'active' AND deleted_at IS NULL
+        ORDER BY id ASC
+        LIMIT ?
+      `;
+      catParams = [searchTerm, searchTerm, searchTerm, searchLimit];
+    }
+    const [categories] = await pool.query(catSql, catParams);
 
     result.categories = categories.map(c => ({
       id: Number(c.id),
@@ -703,15 +1178,35 @@ export async function searchCatalog({ q, type = 'all', limit = 10 }) {
 
   // Search subcategories
   if (type === 'all' || type === 'subcategory') {
-    const [subcategories] = await pool.query(`
-      SELECT sc.id, sc.name, sc.slug, sc.image_url, c.slug AS category_slug
-      FROM subcategories sc
-      JOIN categories c ON c.id = sc.category_id
-      WHERE (sc.name LIKE ? OR sc.description LIKE ? OR sc.slug LIKE ?)
-        AND sc.status = 'active' AND sc.deleted_at IS NULL
-        AND c.status = 'active' AND c.deleted_at IS NULL
-      LIMIT ?
-    `, [searchTerm, searchTerm, searchTerm, limit]);
+    let subSql;
+    let subParams;
+    if (norm.isSingleChar) {
+      subSql = `
+        SELECT sc.id, sc.name, sc.slug, sc.image_url, c.slug AS category_slug
+        FROM subcategories sc
+        JOIN categories c ON c.id = sc.category_id
+        WHERE (LOWER(sc.name) = ? OR LOWER(sc.slug) = ?)
+          AND sc.status = 'active' AND sc.deleted_at IS NULL
+          AND c.status = 'active' AND c.deleted_at IS NULL
+        ORDER BY sc.id ASC
+        LIMIT ?
+      `;
+      subParams = [norm.normalizedQuery, norm.normalizedQuery, searchLimit];
+    } else {
+      const searchTerm = `%${norm.normalizedQuery}%`;
+      subSql = `
+        SELECT sc.id, sc.name, sc.slug, sc.image_url, c.slug AS category_slug
+        FROM subcategories sc
+        JOIN categories c ON c.id = sc.category_id
+        WHERE (LOWER(sc.name) LIKE ? OR LOWER(sc.description) LIKE ? OR LOWER(sc.slug) LIKE ?)
+          AND sc.status = 'active' AND sc.deleted_at IS NULL
+          AND c.status = 'active' AND c.deleted_at IS NULL
+        ORDER BY sc.id ASC
+        LIMIT ?
+      `;
+      subParams = [searchTerm, searchTerm, searchTerm, searchLimit];
+    }
+    const [subcategories] = await pool.query(subSql, subParams);
 
     result.subcategories = subcategories.map(sc => ({
       id: Number(sc.id),
@@ -1145,9 +1640,12 @@ export async function softDeleteCourse(id, updatedBy = null) {
 
 export default {
   findPublishedCourses,
+  buildPublishedCoursesQuery,
   findCourseBySlug,
   findCourseReviews,
   searchCatalog,
+  buildCourseSearchQuery,
+  buildSearchRankingExpressions,
   findCoursesAdmin,
   findCourseByIdAdmin,
   findCourseByCode,

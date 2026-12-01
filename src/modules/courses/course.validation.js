@@ -126,7 +126,7 @@ export const updateCourseStatusSchema = z.object({
 export const searchQuerySchema = z.object({
   q: z.string({
     required_error: 'Search query parameter q is required',
-  }).trim().min(2, 'Search query must be at least 2 characters'),
+  }).trim().min(1, 'Search query must be at least 1 character'),
   type: z.enum(['course', 'category', 'subcategory', 'all']).default('all').optional(),
   limit: z.coerce.number().int().min(1).max(50).default(10).optional(),
 });

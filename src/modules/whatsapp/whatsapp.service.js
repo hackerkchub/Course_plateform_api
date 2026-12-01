@@ -1,6 +1,9 @@
 import { AppError } from '../../middleware/errorHandler.js';
 import repo from './whatsapp.repository.js';
 import { getPool } from '../../config/db.js';
+import { getCourseSiteUrl, buildCourseUrl } from '../../utils/urlHelper.js';
+
+export { getCourseSiteUrl, buildCourseUrl };
 
 export const DEFAULT_MESSAGE_TEMPLATE = 'Hi SoftMax Admissions, I would like more information about {{course_name}} (Code: {{course_code}}). Link: {{course_url}}';
 
@@ -76,7 +79,7 @@ export function interpolateWhatsAppMessage(template, vars = {}) {
   const tpl = (template && template.trim()) || DEFAULT_MESSAGE_TEMPLATE;
   const courseName = vars.courseName || 'our courses';
   const courseCode = vars.courseCode || '';
-  const courseUrl = vars.courseUrl || 'https://softmaxs.com';
+  const courseUrl = vars.courseUrl || getCourseSiteUrl();
 
   return tpl
     .replace(/\{\{\s*course_name\s*\}\}/g, courseName)
@@ -197,7 +200,7 @@ export async function generatePreview(id, { courseId = null, customMessage = nul
   let courseVars = {
     courseName: 'Full Stack Developer with MERN Stack',
     courseCode: 'FSD-MERN-001',
-    courseUrl: 'https://softmaxs.com/courses/full-stack-developer-with-mern-stack',
+    courseUrl: buildCourseUrl('full-stack-developer-with-mern-stack'),
   };
 
   if (courseId) {
@@ -210,7 +213,7 @@ export async function generatePreview(id, { courseId = null, customMessage = nul
       courseVars = {
         courseName: rows[0].course_name,
         courseCode: rows[0].course_code,
-        courseUrl: `https://softmaxs.com/courses/${rows[0].slug}`,
+        courseUrl: buildCourseUrl(rows[0].slug),
       };
     }
   }
@@ -234,6 +237,8 @@ export default {
   normalizePhoneNumber,
   interpolateWhatsAppMessage,
   buildClickToChatUrl,
+  getCourseSiteUrl,
+  buildCourseUrl,
   listContacts,
   getContactById,
   createContact,

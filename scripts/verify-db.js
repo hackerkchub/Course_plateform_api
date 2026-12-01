@@ -21,6 +21,7 @@ const config = {
 const ALLOWED_DATABASES = Object.freeze([
   'course_platform_db',
   'softmaxs_course_platform_db',
+  'g9expert_course_plateform_db',
 ]);
 
 async function verifyDatabaseConnection() {

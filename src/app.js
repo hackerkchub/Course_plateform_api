@@ -67,11 +67,48 @@ import instructorPortalRoutes from './modules/instructor-portal/instructor-porta
 import { publicContactRouter, adminContactRouter } from './modules/contact/contact.routes.js';
 import { notificationPublicRouter, notificationAdminRouter } from './modules/notifications/notification.routes.js';
 import { adminWhatsAppRouter } from './modules/whatsapp/whatsapp.routes.js';
+import { searchAnalyticsAdminRoutes } from './modules/search-telemetry/search-telemetry.routes.js';
+import discoveryRoutes from './modules/discovery/discovery.routes.js';
+import learningRoutes from './modules/learning/learning.routes.js';
+import {
+  studentAssessmentRoutes,
+  studentMeAssessmentRoutes,
+  adminQuestionRoutes,
+  adminAssessmentRoutes,
+  adminAttemptRoutes,
+} from './modules/assessments/assessment.routes.js';
+import {
+  publicCertificateRoutes,
+  studentCertificateRoutes,
+  adminCertificateRoutes,
+} from './modules/certificates/certificate.routes.js';
+import instructorAnalyticsRoutes from './modules/instructor-analytics/instructor-analytics.routes.js';
+import studentAnalyticsRoutes from './modules/student-analytics/student-analytics.routes.js';
+import {
+  instructorAssignmentRoutes,
+  studentAssignmentRoutes,
+  assignmentFileRoutes,
+} from './modules/assignments/assignment.routes.js';
+import {
+  studentDiscussionRoutes,
+  instructorDiscussionRoutes,
+  adminDiscussionRoutes,
+} from './modules/discussions/discussion.routes.js';
+import {
+  instructorLiveSessionRoutes,
+  studentLiveSessionRoutes,
+  adminLiveSessionRoutes,
+} from './modules/live-sessions/live-session.routes.js';
+import {
+  instructorContentRoutes,
+  studentContentRoutes,
+} from './modules/content-delivery/content-delivery.routes.js';
 import {
   blogPublicRoutes,
   blogInstructorRoutes,
   blogAdminRoutes,
 } from './modules/blogs/blog.routes.js';
+
 
 const app = express();
 
@@ -111,11 +148,37 @@ app.use('/api/courses', wishlistCourseRoutes);
 app.use('/api/courses', reviewCourseRoutes);
 app.use('/api/courses', analyticsTrackRoutes);
 app.use('/api/courses', coursePublicRoutes);
+app.use('/api/discovery', discoveryRoutes);
 app.use('/api/search', searchRoutes);
 app.use('/api/instructors', instructorPublicRoutes);
 app.use('/api/contact', publicContactRouter);
 app.use('/api/notifications', notificationPublicRouter);
+app.use('/api/certificates', publicCertificateRoutes);
 app.use('/api/blogs', blogPublicRoutes);
+
+// Instructor Teaching Dashboard & Course Analytics APIs (Phase 9)
+app.use('/api/instructor/analytics', instructorAnalyticsRoutes);
+
+// Student Performance Analytics & Learning Insights APIs (Phase 10)
+app.use('/api/student/analytics', studentAnalyticsRoutes);
+app.use('/api/me/analytics', studentAnalyticsRoutes);
+
+// Assignment Submission & Project Evaluation APIs (Phase 11)
+app.use('/api/instructor/assignments', instructorAssignmentRoutes);
+app.use('/api/student/assignments', studentAssignmentRoutes);
+app.use('/api/assignments', assignmentFileRoutes);
+
+// Discussion Forum & Doubt Management APIs (Phase 12)
+app.use('/api/discussions', studentDiscussionRoutes);
+app.use('/api/instructor/discussions', instructorDiscussionRoutes);
+
+// Live Class & Session Management APIs (Phase 13)
+app.use('/api/instructor/live-sessions', instructorLiveSessionRoutes);
+app.use('/api/student/live-sessions', studentLiveSessionRoutes);
+
+// Course Content Delivery & Video Learning APIs (Phase 14)
+app.use('/api/instructor/content', instructorContentRoutes);
+app.use('/api/student/content', studentContentRoutes);
 
 // Instructor Portal APIs
 app.use('/api/instructor/blogs', blogInstructorRoutes);
@@ -125,10 +188,22 @@ app.use('/api/instructor', instructorPortalRoutes);
 app.use('/api/me', demoStudentRoutes);
 app.use('/api/me', meEligibilityRoutes);
 app.use('/api/me', enrollmentStudentRoutes);
+app.use('/api/me', learningRoutes);
+app.use('/api/me/assessments', studentMeAssessmentRoutes);
 app.use('/api/me', wishlistStudentRoutes);
 app.use('/api/me', reviewStudentRoutes);
 
+// Student Assessment & Quiz APIs
+app.use('/api', studentAssessmentRoutes);
+
+// Student Certificate APIs
+app.use('/api/certificates', studentCertificateRoutes);
+
 // Admin APIs
+app.use('/api/admin/certificates', adminCertificateRoutes);
+app.use('/api/admin/questions', adminQuestionRoutes);
+app.use('/api/admin/assessments', adminAssessmentRoutes);
+app.use('/api/admin/attempts', adminAttemptRoutes);
 app.use('/api/admin/uploads', uploadAdminRoutes);
 app.use('/api/admin/enrollments', enrollmentAdminRoutes);
 app.use('/api/admin/reviews', reviewAdminRoutes);
@@ -152,8 +227,12 @@ app.use('/api/admin/contacts', adminContactRouter);
 app.use('/api/admin/notifications', notificationAdminRouter);
 app.use('/api/admin/whatsapp', adminWhatsAppRouter);
 app.use('/api/admin/users/counsellors', counsellorAdminRoutes);
+app.use('/api/admin/analytics/search', searchAnalyticsAdminRoutes);
+app.use('/api/admin/discussions', adminDiscussionRoutes);
+app.use('/api/admin/live-sessions', adminLiveSessionRoutes);
 app.use('/api/admin/blogs', blogAdminRoutes);
 app.use('/api/admin', analyticsAdminGeneralRoutes);
+
 
 // Placeholder root API info route
 app.get('/api', (req, res) => {
@@ -172,3 +251,4 @@ app.use(errorHandler);
 
 export { app };
 export default app;
+
