@@ -681,7 +681,7 @@ export async function updateBlog(id, data, connection = null) {
 
 export async function softDeleteBlog(id, connection = null) {
   const db = connection || getPool();
-  await db.query('UPDATE blogs SET deleted_at = NOW(), status = "archived" WHERE id = ?', [Number(id)]);
+  await db.query("UPDATE blogs SET deleted_at = NOW(), status = 'archived' WHERE id = ?", [Number(id)]);
   return true;
 }
 

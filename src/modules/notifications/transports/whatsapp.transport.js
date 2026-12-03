@@ -14,7 +14,15 @@ export async function sendWhatsAppMessage({ to, template, parameters, text }) {
     throw new Error(errorMsg);
   }
 
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  if (process.env.WHATSAPP_NOTIFICATIONS_ENABLED === 'false') {
+    return {
+      skipped: true,
+      reason: 'WhatsApp notifications disabled by WHATSAPP_NOTIFICATIONS_ENABLED=false',
+    };
+  }
+
+  const provider = (process.env.WHATSAPP_PROVIDER || 'meta').trim().toLowerCase();
+  const token = process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_API_KEY;
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
 
   let bodyPayload;
@@ -40,11 +48,19 @@ export async function sendWhatsAppMessage({ to, template, parameters, text }) {
     };
   }
 
-  // 2. Mock mode if not configured or in test environment
-  if (!token || !phoneNumberId || process.env.NODE_ENV === 'test' || process.env.MOCK_NOTIFICATIONS === 'true') {
+  // 2. Explicit mock mode for automated test suites
+  if (process.env.NODE_ENV === 'test' || process.env.MOCK_NOTIFICATIONS === 'true') {
     const mockId = `mock-wamid-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-    console.log(`[WhatsApp MOCK] To: ${cleanPhone} | Template: ${template || 'text'} | MockID: ${mockId}`);
-    return { success: true, messageId: mockId, mock: true, bodyPayload };
+    console.log(`[WhatsApp MOCK] (${provider}) To: ${cleanPhone} | Template: ${template || 'text'} | MockID: ${mockId}`);
+    return { success: true, messageId: mockId, mock: true, provider, bodyPayload };
+  }
+
+  // Never pretend delivery succeeded when provider credentials are missing
+  if (!token || !phoneNumberId) {
+    return {
+      skipped: true,
+      reason: 'WhatsApp provider credentials are not configured (missing token or phone number ID)',
+    };
   }
 
   // 3. Dispatch to Meta WhatsApp Cloud API

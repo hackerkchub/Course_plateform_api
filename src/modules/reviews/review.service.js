@@ -12,6 +12,7 @@ import {
   recalculateCourseRating,
   moderateReviewAndRecalculateRating,
   findPublicCourseReviews,
+  findStudentReviews,
   findAdminReviews,
 } from './review.repository.js';
 
@@ -106,6 +107,10 @@ export async function getPublicReviewsService(courseId, pagination) {
   }
 
   return findPublicCourseReviews(courseId, pagination);
+}
+
+export async function getMyReviewsService(userId) {
+  return findStudentReviews(userId);
 }
 
 export async function getAdminReviewsService(filters) {

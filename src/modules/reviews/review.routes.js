@@ -13,6 +13,7 @@ import {
 } from './review.validation.js';
 import {
   getPublicReviews,
+  getMyReviews,
   submitReview,
   editMyReview,
   deleteMyReview,
@@ -38,6 +39,11 @@ reviewCourseRoutes.post(
 
 // 2. Student-level personal reviews router (mounted under /api/me)
 export const reviewStudentRoutes = Router();
+reviewStudentRoutes.get(
+  '/reviews',
+  authenticate,
+  getMyReviews
+);
 reviewStudentRoutes.patch(
   '/reviews/:id',
   authenticate,

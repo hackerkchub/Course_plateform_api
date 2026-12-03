@@ -96,11 +96,14 @@ export async function search(req, res, next) {
     const searchId = isValidSearchId(clientSearchId) ? clientSearchId : generateSearchId();
     res.setHeader('X-Search-Id', searchId);
 
-    const results = await searchCatalogService({
-      q,
-      type: type || 'all',
-      limit: limit ? Number(limit) : 10,
-    });
+    const results = await searchCatalogService(
+      {
+        q,
+        type: type || 'all',
+        limit: limit ? Number(limit) : 10,
+      },
+      req.user?.id || null
+    );
 
     results.search_id = searchId;
 

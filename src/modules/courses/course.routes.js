@@ -39,9 +39,9 @@ const publicRouter = express.Router();
 
 // Phase 5: Course Discovery & Recommendations (Must be declared before /:slug to prevent route collision)
 publicRouter.get('/recommendations', optionalAuth, validateQuery(recommendationQuerySchema), getPersonalizedRecommendations);
-publicRouter.get('/popular', validateQuery(discoveryQuerySchema), getPopularCourses);
-publicRouter.get('/trending', validateQuery(discoveryQuerySchema), getTrendingCourses);
-publicRouter.get('/:idOrSlug/related', validateParams(courseIdOrSlugParamSchema), getRelatedCourses);
+publicRouter.get('/popular', optionalAuth, validateQuery(discoveryQuerySchema), getPopularCourses);
+publicRouter.get('/trending', optionalAuth, validateQuery(discoveryQuerySchema), getTrendingCourses);
+publicRouter.get('/:idOrSlug/related', optionalAuth, validateParams(courseIdOrSlugParamSchema), getRelatedCourses);
 
 publicRouter.get('/', optionalAuth, getCourses);
 publicRouter.get('/:slug', optionalAuth, getCourseBySlug);

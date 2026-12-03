@@ -158,7 +158,7 @@ export async function findSubcategoryPage(catSlug, subSlug, filters = {}, userId
       (SELECT MIN(cb.start_date) FROM course_batches cb WHERE cb.course_id = co.id AND cb.start_date >= CURDATE() AND cb.status = 'open') AS next_batch_start,
       (SELECT SUM(cb.seats_available) FROM course_batches cb WHERE cb.course_id = co.id AND cb.start_date >= CURDATE() AND cb.status = 'open') AS total_seats_available,
       ${userId ? `EXISTS(SELECT 1 FROM wishlists w WHERE w.course_id = co.id AND w.user_id = ${Number(userId)})` : '0'} AS is_wishlisted,
-      ${userId ? `EXISTS(SELECT 1 FROM course_enrollments ce WHERE ce.course_id = co.id AND ce.user_id = ${Number(userId)} AND ce.enrollment_status = 'active')` : '0'} AS is_enrolled
+      ${userId ? `EXISTS(SELECT 1 FROM course_enrollments ce WHERE ce.course_id = co.id AND ce.user_id = ${Number(userId)} AND ce.enrollment_status IN ('active', 'completed'))` : '0'} AS is_enrolled
     FROM courses co
     LEFT JOIN instructors ins ON ins.id = co.instructor_id
     LEFT JOIN course_demo_settings cds ON cds.course_id = co.id

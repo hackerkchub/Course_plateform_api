@@ -71,7 +71,90 @@ export function formatKolkataTimestamp(date = new Date()) {
     map[p.type] = p.value;
   }
 
-  return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+  return `${map.year}-${map.month}-${map.day} ${map.hour === '24' ? '00' : map.hour}:${map.minute}:${map.second}`;
+}
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
+
+function isValidYmdHms(year, month, day, hour, minute, second) {
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
+    return false;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day &&
+    dt.getUTCHours() === hour &&
+    dt.getUTCMinutes() === minute &&
+    dt.getUTCSeconds() === second
+  );
+}
+
+/**
+ * Normalizes ISO-8601, datetime-local, Date objects, or MySQL DATETIME strings
+ * into a valid 'YYYY-MM-DD HH:mm:ss' string in Asia/Kolkata (+05:30) time.
+ * Returns null if invalid.
+ * @param {string|Date} value
+ * @returns {string|null}
+ */
+export function normalizeToMysqlDatetime(value) {
+  if (value === null || value === undefined) return null;
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    const istDate = new Date(value.getTime() + IST_OFFSET_MS);
+    return istDate.toISOString().slice(0, 19).replace('T', ' ');
+  }
+
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  // Match naive local / MySQL datetime: YYYY-MM-DD[T ]HH:mm(:ss)?(.sss)?
+  const naiveMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d{1,6})?$/
+  );
+  if (naiveMatch) {
+    const year = Number(naiveMatch[1]);
+    const month = Number(naiveMatch[2]);
+    const day = Number(naiveMatch[3]);
+    const hour = Number(naiveMatch[4]);
+    const minute = Number(naiveMatch[5]);
+    const second = Number(naiveMatch[6] || '0');
+    if (!isValidYmdHms(year, month, day, hour, minute, second)) {
+      return null;
+    }
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${naiveMatch[1]}-${pad(month)}-${pad(day)} ${pad(hour)}:${pad(minute)}:${pad(second)}`;
+  }
+
+  // Require explicit date prefix + timezone indicator ('Z' or '+/-HH:MM') for ISO strings
+  const isoMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d{1,6})?(Z|[+-]\d{2}:?\d{2})$/i
+  );
+  if (!isoMatch) {
+    return null;
+  }
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+
+  // Prevent JS Date auto-rollover (e.g. 2026-02-31T00:00:00Z -> March)
+  const rawY = Number(isoMatch[1]);
+  const rawM = Number(isoMatch[2]);
+  const rawD = Number(isoMatch[3]);
+  const rawH = Number(isoMatch[4]);
+  const rawMin = Number(isoMatch[5]);
+  const rawSec = Number(isoMatch[6] || '0');
+  if (!isValidYmdHms(rawY, rawM, rawD, rawH, rawMin, rawSec)) {
+    return null;
+  }
+
+  const istDate = new Date(parsed.getTime() + IST_OFFSET_MS);
+  return istDate.toISOString().slice(0, 19).replace('T', ' ');
 }
 
 /**
@@ -91,5 +174,6 @@ export default {
   getKolkataDateString,
   getKolkataHalfOpenRange,
   formatKolkataTimestamp,
+  normalizeToMysqlDatetime,
   isBotUserAgent,
 };

@@ -10,18 +10,37 @@ const helmetMiddleware = helmet({
   crossOriginEmbedderPolicy: false,
 });
 
+const LOCAL_DEV_ORIGIN_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
+
+/**
+ * Validates whether a request Origin is permitted for credentialed CORS.
+ * Preserves strict FRONTEND_URL matching in production and restricts
+ * non-production browser origins to localhost / loopback addresses.
+ */
+export function isAllowedCorsOrigin(origin, nodeEnv = env.NODE_ENV, frontendUrl = env.FRONTEND_URL) {
+  // Allow requests with no origin (e.g. mobile apps, curl, automated tests)
+  if (!origin) return true;
+
+  if (frontendUrl && origin === frontendUrl) {
+    return true;
+  }
+
+  if (nodeEnv !== 'production') {
+    try {
+      const parsed = new URL(origin);
+      return LOCAL_DEV_ORIGIN_RE.test(parsed.origin);
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
 // CORS configuration
 const corsMiddleware = cors({
   origin: function (origin, callback) {
-    // Allow requests with no origin (e.g. mobile apps, curl, automated tests)
-    if (!origin) return callback(null, true);
-    
-    // In dev / test, accept localhost variants
-    if (env.NODE_ENV !== 'production') {
-      return callback(null, true);
-    }
-
-    if (origin === env.FRONTEND_URL) {
+    if (isAllowedCorsOrigin(origin)) {
       return callback(null, true);
     }
 

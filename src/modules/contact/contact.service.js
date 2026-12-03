@@ -10,6 +10,14 @@ export class NotFoundError extends Error {
   }
 }
 
+export class ValidationError extends Error {
+  constructor(message = 'Invalid contact operation') {
+    super(message);
+    this.name = 'ValidationError';
+    this.statusCode = 400;
+  }
+}
+
 export class RateLimitError extends Error {
   constructor(message = 'Too many submissions. Please wait a few minutes before trying again.') {
     super(message);
@@ -44,6 +52,8 @@ export async function submitContact(data, reqContext = {}) {
     phone: record.phone,
     subject: record.subject,
     message: record.message,
+    course_id: data.course_id || null,
+    submitted_at: record.created_at || new Date().toISOString(),
   }).catch((err) => {
     console.error('[Notification Event Error] contact_query_received:', err.message);
   });
@@ -88,14 +98,47 @@ export async function updateContactStatus(id, data, adminUserId, reqContext = {}
     user_agent: reqContext.userAgent,
   }).catch(() => {});
 
+  if (data.status && data.status !== existing.status) {
+    emitNotificationEvent('contact_status_changed', {
+      contact_id: id,
+      name: existing.name,
+      email: existing.email,
+      phone: existing.phone,
+      subject: existing.subject,
+      old_status: existing.status,
+      new_status: data.status,
+      assigned_to: updated?.assigned_to ?? existing.assigned_to ?? null,
+      admin_notes: data.admin_notes ?? updated?.admin_notes ?? null,
+    }).catch((err) => {
+      console.error('[Notification Event Error] contact_status_changed:', err.message);
+    });
+  }
+
   return updated;
+}
+
+export async function listEligibleStaff() {
+  return repo.findEligibleContactStaff();
 }
 
 export async function assignContact(id, assignedTo, adminUserId, reqContext = {}) {
   const existing = await repo.findContactById(id);
   if (!existing) throw new NotFoundError();
 
-  const updated = await repo.assignContact(id, assignedTo);
+  const normalizedAssigneeId = assignedTo ? Number(assignedTo) : null;
+  if (normalizedAssigneeId !== null) {
+    const assignee = await repo.findStaffAssigneeById(normalizedAssigneeId);
+    if (!assignee || assignee.status !== 'active' || !['counsellor', 'admin', 'super_admin'].includes(assignee.role)) {
+      throw new ValidationError('Assigned staff member must be an active counsellor or administrator');
+    }
+  }
+
+  // No-op when assignment did not change; avoids duplicate audit/notification churn
+  if (existing.assigned_to === normalizedAssigneeId) {
+    return existing;
+  }
+
+  const updated = await repo.assignContact(id, normalizedAssigneeId);
 
   await logAudit({
     user_id: adminUserId,
@@ -103,10 +146,23 @@ export async function assignContact(id, assignedTo, adminUserId, reqContext = {}
     resource_type: 'contact_messages',
     resource_id: id,
     old_values: { assigned_to: existing.assigned_to },
-    new_values: { assigned_to: assignedTo },
+    new_values: { assigned_to: normalizedAssigneeId },
     ip_address: reqContext.ip,
     user_agent: reqContext.userAgent,
   }).catch(() => {});
+
+  if (normalizedAssigneeId) {
+    emitNotificationEvent('contact_inquiry_assigned', {
+      contact_id: id,
+      name: existing.name,
+      email: existing.email,
+      phone: existing.phone,
+      subject: existing.subject,
+      assigned_to: normalizedAssigneeId,
+    }).catch((err) => {
+      console.error('[Notification Event Error] contact_inquiry_assigned:', err.message);
+    });
+  }
 
   return updated;
 }
@@ -114,6 +170,7 @@ export async function assignContact(id, assignedTo, adminUserId, reqContext = {}
 export default {
   submitContact,
   listContacts,
+  listEligibleStaff,
   getContactById,
   updateContactStatus,
   assignContact,

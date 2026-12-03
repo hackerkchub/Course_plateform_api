@@ -4,6 +4,7 @@ import {
   editMyReviewService,
   deleteMyReviewService,
   getPublicReviewsService,
+  getMyReviewsService,
   getAdminReviewsService,
   moderateReviewService,
 } from './review.service.js';
@@ -17,7 +18,26 @@ export async function getPublicReviews(req, res, next) {
       sort: req.query.sort || 'newest',
     };
     const result = await getPublicReviewsService(courseId, pagination);
-    return sendPaginated(res, result.reviews, result.page, result.limit, result.total, 200);
+    return res.status(200).json({
+      success: true,
+      data: result.reviews,
+      summary: result.summary,
+      pagination: {
+        page: Number(result.page),
+        limit: Number(result.limit),
+        total: Number(result.total),
+        total_pages: result.totalPages,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getMyReviews(req, res, next) {
+  try {
+    const reviews = await getMyReviewsService(req.user.id);
+    return sendSuccess(res, 'Student reviews retrieved successfully', { reviews }, 200);
   } catch (error) {
     next(error);
   }

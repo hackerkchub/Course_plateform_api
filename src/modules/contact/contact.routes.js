@@ -12,6 +12,7 @@ export const adminContactRouter = Router();
 adminContactRouter.use(authenticate, authorize('counsellor', 'admin', 'super_admin'));
 
 adminContactRouter.get('/', controller.listContacts);
+adminContactRouter.get('/staff', controller.listStaff);
 adminContactRouter.get('/:id', controller.getContactById);
 adminContactRouter.patch('/:id/status', controller.updateContactStatus);
 adminContactRouter.patch('/:id/assign', controller.assignContact);

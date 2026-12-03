@@ -21,12 +21,52 @@ export async function createContactMessage(data) {
 export async function findContactById(id) {
   const pool = getPool();
   const [rows] = await pool.query(`
-    SELECT cm.*, u.name AS assigned_to_name, u.email AS assigned_to_email
+    SELECT cm.*, u.name AS assigned_to_name, u.email AS assigned_to_email, u.role AS assigned_to_role
     FROM contact_messages cm
     LEFT JOIN users u ON u.id = cm.assigned_to
     WHERE cm.id = ?
   `, [id]);
-  return rows[0] || null;
+  if (!rows[0]) return null;
+  const r = rows[0];
+  return {
+    ...r,
+    id: Number(r.id),
+    assigned_to: r.assigned_to ? Number(r.assigned_to) : null,
+  };
+}
+
+export async function findEligibleContactStaff() {
+  const pool = getPool();
+  const [rows] = await pool.query(
+    `SELECT id, name, email, role
+     FROM users
+     WHERE role IN ('counsellor', 'admin', 'super_admin')
+       AND status = 'active'
+       AND deleted_at IS NULL
+     ORDER BY CASE role WHEN 'counsellor' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, name ASC, id ASC`
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    name: r.name,
+    email: r.email,
+    role: r.role,
+  }));
+}
+
+export async function findStaffAssigneeById(userId) {
+  if (!userId) return null;
+  const pool = getPool();
+  const [rows] = await pool.query(
+    `SELECT id, name, email, phone, role, status
+     FROM users
+     WHERE id = ? AND deleted_at IS NULL`,
+    [userId]
+  );
+  if (!rows[0]) return null;
+  return {
+    ...rows[0],
+    id: Number(rows[0].id),
+  };
 }
 
 export async function findContactMessages({ status, assignedTo, search, limit = 20, offset = 0 }) {
@@ -65,7 +105,7 @@ export async function findContactMessages({ status, assignedTo, search, limit = 
   const total = Number(countRows[0]?.total || 0);
 
   const [rows] = await pool.query(`
-    SELECT cm.*, u.name AS assigned_to_name, u.email AS assigned_to_email
+    SELECT cm.*, u.name AS assigned_to_name, u.email AS assigned_to_email, u.role AS assigned_to_role
     FROM contact_messages cm
     LEFT JOIN users u ON u.id = cm.assigned_to
     ${whereClause}
@@ -118,6 +158,8 @@ export async function countRecentSubmissionsByIp(ipAddress, windowMinutes = 15) 
 export default {
   createContactMessage,
   findContactById,
+  findEligibleContactStaff,
+  findStaffAssigneeById,
   findContactMessages,
   updateContactStatus,
   assignContact,

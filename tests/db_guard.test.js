@@ -10,6 +10,7 @@ describe('Production Database Guard & Allowlist Verification', () => {
     assert.deepStrictEqual([...ALLOWED_PRODUCTION_DATABASES], [
       'course_platform_db',
       'softmaxs_course_platform_db',
+      'g9expert_course_plateform_db',
     ]);
   });
 
@@ -38,6 +39,15 @@ describe('Production Database Guard & Allowlist Verification', () => {
       isAllowedDatabase('softmaxs_course_platform_db', 'production'),
       true,
       'softmaxs_course_platform_db should be allowed in production'
+    );
+  });
+
+  // 3b. Production | g9expert_course_plateform_db | Allowed
+  it('Production | g9expert_course_plateform_db -> Allowed', () => {
+    assert.strictEqual(
+      isAllowedDatabase('g9expert_course_plateform_db', 'production'),
+      true,
+      'g9expert_course_plateform_db should be allowed in production'
     );
   });
 
@@ -81,6 +91,7 @@ describe('Production Database Guard & Allowlist Verification', () => {
     it('should not throw for approved database names in production', () => {
       assert.doesNotThrow(() => simulateDatabaseGuard('course_platform_db', 'production'));
       assert.doesNotThrow(() => simulateDatabaseGuard('softmaxs_course_platform_db', 'production'));
+      assert.doesNotThrow(() => simulateDatabaseGuard('g9expert_course_plateform_db', 'production'));
     });
 
     it('should throw an informative error when a non-allowlisted database is configured in production', () => {

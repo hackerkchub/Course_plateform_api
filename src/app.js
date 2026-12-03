@@ -63,6 +63,8 @@ import {
   analyticsAdminGeneralRoutes,
 } from './modules/analytics/analytics.routes.js';
 import { counsellorAdminRoutes } from './modules/counsellors/counsellor-admin.routes.js';
+import { administratorAdminRoutes } from './modules/administrators/administrator.routes.js';
+import studentAdminRoutes from './modules/students/student-admin.routes.js';
 import instructorPortalRoutes from './modules/instructor-portal/instructor-portal.routes.js';
 import { publicContactRouter, adminContactRouter } from './modules/contact/contact.routes.js';
 import { notificationPublicRouter, notificationAdminRouter } from './modules/notifications/notification.routes.js';
@@ -108,6 +110,7 @@ import {
   blogInstructorRoutes,
   blogAdminRoutes,
 } from './modules/blogs/blog.routes.js';
+import internalMigrationRoutes from './modules/internal/migrations.routes.js';
 
 
 const app = express();
@@ -119,7 +122,12 @@ app.set('trust proxy', 1);
 app.use(helmetMiddleware);
 app.use(corsMiddleware);
 app.use(cookieParserMiddleware);
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({
+  limit: '2mb',
+  verify: (req, _res, buf) => {
+    req.rawBody = buf.toString('utf8');
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 // Serve public uploads statically under /files (Section 12: uploads/public)
@@ -130,6 +138,9 @@ app.use('/api', generalRateLimiter);
 
 // Mount Health Endpoints under /api/health
 app.use('/api/health', healthRoutes);
+
+// Mount Internal Deployment Migration Endpoints (HMAC-SHA256 authenticated; must precede /api student routers using router.use(authenticate))
+app.use('/api/internal/migrations', internalMigrationRoutes);
 
 // Mount Auth Endpoints under /api/auth (Phase 4)
 app.use('/api/auth', authRoutes);
@@ -227,12 +238,13 @@ app.use('/api/admin/contacts', adminContactRouter);
 app.use('/api/admin/notifications', notificationAdminRouter);
 app.use('/api/admin/whatsapp', adminWhatsAppRouter);
 app.use('/api/admin/users/counsellors', counsellorAdminRoutes);
+app.use('/api/admin/administrators', administratorAdminRoutes);
+app.use('/api/admin/users/students', studentAdminRoutes);
 app.use('/api/admin/analytics/search', searchAnalyticsAdminRoutes);
 app.use('/api/admin/discussions', adminDiscussionRoutes);
 app.use('/api/admin/live-sessions', adminLiveSessionRoutes);
 app.use('/api/admin/blogs', blogAdminRoutes);
 app.use('/api/admin', analyticsAdminGeneralRoutes);
-
 
 // Placeholder root API info route
 app.get('/api', (req, res) => {

@@ -1,6 +1,40 @@
 import * as repo from './discovery.repository.js';
+import { getPool } from '../../config/db.js';
 
 let activeRepo = repo;
+
+async function enrichCoursesWithWishlist(courses, userId) {
+  if (!userId || !Array.isArray(courses) || courses.length === 0 || activeRepo !== repo) {
+    return courses;
+  }
+
+  try {
+    const courseIds = courses.map(c => Number(c.id)).filter(n => Number.isFinite(n) && n > 0);
+    if (courseIds.length === 0) return courses;
+
+    const pool = getPool();
+    const placeholders = courseIds.map(() => '?').join(',');
+    const [rows] = await pool.query(
+      `SELECT course_id FROM wishlists WHERE user_id = ? AND course_id IN (${placeholders})`,
+      [Number(userId), ...courseIds]
+    );
+    const likedSet = new Set(rows.map(r => Number(r.course_id)));
+
+    return courses.map(c => {
+      const wishlisted = likedSet.has(Number(c.id));
+      return {
+        ...c,
+        is_wishlisted: wishlisted,
+        user_state: {
+          ...(c.user_state || {}),
+          wishlisted,
+        },
+      };
+    });
+  } catch {
+    return courses;
+  }
+}
 
 /**
  * Injects a mock or custom repository for testing.
@@ -331,7 +365,10 @@ export async function getPersonalizedRecommendations(userId = null, options = {}
   const total = processed.length;
   const totalPages = Math.ceil(total / limit) || 1;
   const offset = (page - 1) * limit;
-  const paginatedCourses = processed.slice(offset, offset + limit);
+  const paginatedCourses = await enrichCoursesWithWishlist(
+    processed.slice(offset, offset + limit),
+    userId
+  );
 
   return {
     courses: paginatedCourses,
@@ -371,41 +408,45 @@ export async function getDiscoveryFeed(userId = null, options = {}) {
   // Section: popular
   if (section === 'all' || section === 'popular') {
     const popularResult = await activeRepo.getPopularCourses({ limit });
-    feed.popular = (popularResult.courses || []).map(c => ({
+    const mapped = (popularResult.courses || []).map(c => ({
       ...c,
       recommendation_reason: `Popular choice (${c.enrollment_count} learners enrolled)`,
       explanation_type: 'popular_choice',
     }));
+    feed.popular = await enrichCoursesWithWishlist(mapped, userId);
   }
 
   // Section: trending
   if (section === 'all' || section === 'trending') {
     const trendingResult = await activeRepo.getTrendingCourses({ limit });
-    feed.trending = (trendingResult.courses || []).map(c => ({
+    const mapped = (trendingResult.courses || []).map(c => ({
       ...c,
       recommendation_reason: 'Trending now on Guidexa',
       explanation_type: 'trending_now',
     }));
+    feed.trending = await enrichCoursesWithWishlist(mapped, userId);
   }
 
   // Section: beginner_friendly
   if (section === 'all' || section === 'beginner_friendly') {
     const beginnerResult = await activeRepo.getBeginnerFriendlyCourses({ limit });
-    feed.beginner_friendly = (beginnerResult.courses || []).map(c => ({
+    const mapped = (beginnerResult.courses || []).map(c => ({
       ...c,
       recommendation_reason: 'Great starting point for beginners',
       explanation_type: 'beginner_friendly',
     }));
+    feed.beginner_friendly = await enrichCoursesWithWishlist(mapped, userId);
   }
 
   // Section: recently_added
   if (section === 'all' || section === 'recently_added') {
     const recentResult = await activeRepo.getRecentlyAddedCourses({ limit });
-    feed.recently_added = (recentResult.courses || []).map(c => ({
+    const mapped = (recentResult.courses || []).map(c => ({
       ...c,
       recommendation_reason: 'Recently added course',
       explanation_type: 'new_release',
     }));
+    feed.recently_added = await enrichCoursesWithWishlist(mapped, userId);
   }
 
   return {
@@ -428,11 +469,12 @@ export async function getPopularCourses(options = {}) {
     categoryId: options.category && /^\d+$/.test(options.category) ? Number(options.category) : null,
   });
 
-  const courses = (result.courses || []).map(c => ({
+  const mapped = (result.courses || []).map(c => ({
     ...c,
     recommendation_reason: `Popular choice (${c.enrollment_count} enrollments)`,
     explanation_type: 'popular_choice',
   }));
+  const courses = await enrichCoursesWithWishlist(mapped, options.userId || null);
 
   const total = Number(result.total || 0);
   return {
@@ -458,11 +500,12 @@ export async function getTrendingCourses(options = {}) {
     categoryId: options.category && /^\d+$/.test(options.category) ? Number(options.category) : null,
   });
 
-  const courses = (result.courses || []).map(c => ({
+  const mapped = (result.courses || []).map(c => ({
     ...c,
     recommendation_reason: 'Trending now on Guidexa',
     explanation_type: 'trending_now',
   }));
+  const courses = await enrichCoursesWithWishlist(mapped, options.userId || null);
 
   const total = Number(result.total || 0);
   return {
@@ -492,13 +535,14 @@ export async function getRelatedCourses(idOrSlug, options = {}) {
   }
 
   // 2. Fetch related courses based on category, subcategory, and tags
-  const relatedCourses = await activeRepo.getRelatedCourses({
+  const rawRelated = await activeRepo.getRelatedCourses({
     courseId: course.id,
     categoryId: course.category_id,
     subcategoryId: course.subcategory_id,
     tags: course.tags || [],
     limit,
   });
+  const relatedCourses = await enrichCoursesWithWishlist(rawRelated, options.userId || null);
 
   return {
     course: {

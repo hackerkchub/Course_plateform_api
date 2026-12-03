@@ -505,6 +505,42 @@ export async function saveLessonProgress(userId, lessonId, courseId, progressDat
   }
 }
 
+export function formatAdminEnrollmentRow(r) {
+  const userName = r.user_name ?? null;
+  const userEmail = r.user_email ?? null;
+  const userPhone = r.user_phone ?? null;
+
+  return {
+    id: Number(r.id),
+    user_id: Number(r.user_id),
+    user_name: userName,
+    user_email: userEmail,
+    user_phone: userPhone,
+    student_name: userName,
+    student_email: userEmail,
+    student_phone: userPhone,
+    course_id: Number(r.course_id),
+    course_name: r.course_name,
+    course_slug: r.course_slug,
+    course_code: r.course_code || null,
+    batch_id: r.batch_id ? Number(r.batch_id) : null,
+    batch_name: r.batch_name || null,
+    enrolled_by: r.enrolled_by ? Number(r.enrolled_by) : null,
+    enrolled_by_name: r.enrolled_by_name || null,
+    enrollment_source: r.enrollment_source,
+    enrollment_status: r.enrollment_status,
+    source: r.enrollment_source,
+    status: r.enrollment_status,
+    enrolled_at: r.enrolled_at,
+    access_expires_at: r.access_expires_at,
+    expires_at: r.access_expires_at,
+    completed_at: r.completed_at,
+    notes: r.notes,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  };
+}
+
 export async function findAdminEnrollments(filters = {}, { page = 1, limit = 20 } = {}) {
   const pool = getPool();
   const offset = (page - 1) * limit;
@@ -537,9 +573,12 @@ export async function findAdminEnrollments(filters = {}, { page = 1, limit = 20 
     params.push(filters.to_date);
   }
   if (filters.search) {
-    conditions.push('(u.name LIKE ? OR u.email LIKE ? OR c.course_name LIKE ?)');
-    const searchTerm = `%${filters.search}%`;
-    params.push(searchTerm, searchTerm, searchTerm);
+    const trimmed = String(filters.search).trim();
+    conditions.push(
+      '(u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR c.course_name LIKE ? OR CAST(ce.user_id AS CHAR) LIKE ? OR CAST(ce.id AS CHAR) = ?)'
+    );
+    const searchTerm = `%${trimmed}%`;
+    params.push(searchTerm, searchTerm, searchTerm, searchTerm, searchTerm, trimmed);
   }
 
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -574,29 +613,7 @@ export async function findAdminEnrollments(filters = {}, { page = 1, limit = 20 
     [...params, limit, offset]
   );
 
-  const items = rows.map((r) => ({
-    id: Number(r.id),
-    user_id: Number(r.user_id),
-    user_name: r.user_name,
-    user_email: r.user_email,
-    user_phone: r.user_phone,
-    course_id: Number(r.course_id),
-    course_name: r.course_name,
-    course_slug: r.course_slug,
-    course_code: r.course_code,
-    batch_id: r.batch_id ? Number(r.batch_id) : null,
-    batch_name: r.batch_name || null,
-    enrolled_by: r.enrolled_by ? Number(r.enrolled_by) : null,
-    enrolled_by_name: r.enrolled_by_name || null,
-    enrollment_source: r.enrollment_source,
-    enrollment_status: r.enrollment_status,
-    enrolled_at: r.enrolled_at,
-    access_expires_at: r.access_expires_at,
-    completed_at: r.completed_at,
-    notes: r.notes,
-    created_at: r.created_at,
-    updated_at: r.updated_at,
-  }));
+  const items = rows.map(formatAdminEnrollmentRow);
 
   return { items, total };
 }
@@ -606,37 +623,20 @@ export async function findEnrollmentById(id) {
   const [rows] = await pool.query(
     `SELECT 
       ce.*,
-      u.name AS user_name, u.email AS user_email,
-      c.course_name, c.slug AS course_slug,
-      cb.batch_name
+      u.name AS user_name, u.email AS user_email, u.phone AS user_phone,
+      c.course_name, c.slug AS course_slug, c.course_code,
+      cb.batch_name,
+      au.name AS enrolled_by_name
      FROM course_enrollments ce
      JOIN users u ON u.id = ce.user_id
      JOIN courses c ON c.id = ce.course_id
      LEFT JOIN course_batches cb ON cb.id = ce.batch_id
+     LEFT JOIN users au ON au.id = ce.enrolled_by
      WHERE ce.id = ?`,
     [id]
   );
   if (rows.length === 0) return null;
-  const r = rows[0];
-  return {
-    id: Number(r.id),
-    user_id: Number(r.user_id),
-    user_name: r.user_name,
-    user_email: r.user_email,
-    course_id: Number(r.course_id),
-    course_name: r.course_name,
-    course_slug: r.course_slug,
-    batch_id: r.batch_id ? Number(r.batch_id) : null,
-    batch_name: r.batch_name || null,
-    enrollment_source: r.enrollment_source,
-    enrollment_status: r.enrollment_status,
-    enrolled_at: r.enrolled_at,
-    access_expires_at: r.access_expires_at,
-    completed_at: r.completed_at,
-    notes: r.notes,
-    created_at: r.created_at,
-    updated_at: r.updated_at,
-  };
+  return formatAdminEnrollmentRow(rows[0]);
 }
 
 export async function updateAdminEnrollment(id, updates) {

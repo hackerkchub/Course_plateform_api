@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { setMockPool } from '../src/config/db.js';
 import { recordAuditLog, createAuditLog } from '../src/utils/auditLogger.js';
 import { updateAdminDemoRequest } from '../src/modules/demo/demo.service.js';
 
@@ -86,18 +87,27 @@ describe('Phase 2.2.1: Audit Logger Error Propagation Cleanup Tests', () => {
   // 3. No transaction connection + existing error-handling behavior preserved
   it('3. No transaction connection + existing error-handling behavior preserved (returns null, no unhandled throw)', async () => {
     // When no connection is passed and db pool throws or is unreachable, error is logged and null is returned
-    const result = await recordAuditLog({
-      actor_id: 1,
-      action: 'category.create',
-      entity_type: 'category',
-      entity_id: 5,
-      old_value: null,
-      new_value: { name: 'Programming' },
-      ip_address: '127.0.0.1',
-      connection: null,
+    setMockPool({
+      async query() {
+        throw new Error('Simulated database pool unreachable');
+      },
     });
+    try {
+      const result = await recordAuditLog({
+        actor_id: 1,
+        action: 'category.create',
+        entity_type: 'category',
+        entity_id: 5,
+        old_value: null,
+        new_value: { name: 'Programming' },
+        ip_address: '127.0.0.1',
+        connection: null,
+      });
 
-    assert.strictEqual(result, null);
+      assert.strictEqual(result, null);
+    } finally {
+      setMockPool(null);
+    }
   });
 
   // 4. Audit INSERT failure triggers rollback in updateAdminDemoRequest() using actual production recordAuditLog
@@ -257,33 +267,42 @@ describe('Phase 2.2.1: Audit Logger Error Propagation Cleanup Tests', () => {
 
   // 8. Existing non-transactional callers remain compatible (createAuditLog alias & default export)
   it('8. Existing non-transactional callers remain compatible across createAuditLog and default export', async () => {
-    // Test both createAuditLog and default export
-    const res1 = await createAuditLog({
-      actor_id: 2,
-      action: 'course.publish',
-      entity_type: 'course',
-      entity_id: 99,
-      connection: null,
+    setMockPool({
+      async query() {
+        throw new Error('Simulated database pool unreachable');
+      },
     });
-    assert.strictEqual(res1, null);
+    try {
+      // Test both createAuditLog and default export
+      const res1 = await createAuditLog({
+        actor_id: 2,
+        action: 'course.publish',
+        entity_type: 'course',
+        entity_id: 99,
+        connection: null,
+      });
+      assert.strictEqual(res1, null);
 
-    const auditModule = await import('../src/utils/auditLogger.js');
-    const res2 = await auditModule.default.createAuditLog({
-      actor_id: 2,
-      action: 'course.delete',
-      entity_type: 'course',
-      entity_id: 99,
-      connection: null,
-    });
-    assert.strictEqual(res2, null);
+      const auditModule = await import('../src/utils/auditLogger.js');
+      const res2 = await auditModule.default.createAuditLog({
+        actor_id: 2,
+        action: 'course.delete',
+        entity_type: 'course',
+        entity_id: 99,
+        connection: null,
+      });
+      assert.strictEqual(res2, null);
 
-    const res3 = await auditModule.default.recordAuditLog({
-      actor_id: 2,
-      action: 'course.update',
-      entity_type: 'course',
-      entity_id: 99,
-      connection: null,
-    });
-    assert.strictEqual(res3, null);
+      const res3 = await auditModule.default.recordAuditLog({
+        actor_id: 2,
+        action: 'course.update',
+        entity_type: 'course',
+        entity_id: 99,
+        connection: null,
+      });
+      assert.strictEqual(res3, null);
+    } finally {
+      setMockPool(null);
+    }
   });
 });

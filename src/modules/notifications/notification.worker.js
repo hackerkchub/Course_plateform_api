@@ -1,7 +1,9 @@
 import repo from './notification.repository.js';
 import { sendEmail } from './transports/smtp.transport.js';
+import { sendSmsMessage } from './transports/sms.transport.js';
 import { sendWhatsAppMessage } from './transports/whatsapp.transport.js';
 import { buildWhatsAppParameters } from './notification.events.js';
+import { classifyAndSanitizeNotificationError } from './notification.errors.js';
 
 let workerInterval = null;
 let isProcessing = false;
@@ -12,43 +14,71 @@ let isProcessing = false;
 async function processNotification(item) {
   try {
     const payload = typeof item.payload === 'string' ? JSON.parse(item.payload || '{}') : (item.payload || {});
+    let result = null;
 
     if (item.channel === 'email') {
-      await sendEmail({
+      result = await sendEmail({
         to: item.recipient,
-        subject: payload.subject || 'Notification from Course Platform',
+        subject: payload.subject || item.title || 'Notification from Course Platform',
         html: payload.html,
         text: payload.text,
+      });
+    } else if (item.channel === 'sms') {
+      result = await sendSmsMessage({
+        to: item.recipient,
+        text: payload.smsText || payload.text || payload.subject,
       });
     } else if (item.channel === 'whatsapp') {
       const templateParams =
         payload.parameters ||
         (payload.eventData ? buildWhatsAppParameters(item.template_name, payload.eventData) : null);
 
-      await sendWhatsAppMessage({
+      result = await sendWhatsAppMessage({
         to: item.recipient,
         template: item.template_name,
         parameters: templateParams,
         text: payload.text,
       });
     } else if (item.channel === 'inapp') {
-      // In-app notifications are stored directly in notifications table
-      // Successfully queued means available in database for user inbox
+      result = { success: true };
     } else {
       throw new Error(`Unsupported notification channel: ${item.channel}`);
     }
 
+    if (result?.skipped) {
+      const sanitizedSkip = classifyAndSanitizeNotificationError(
+        result.reason || 'Delivery skipped by transport configuration',
+        item.channel
+      );
+      await repo.markNotificationSkipped(item.id, sanitizedSkip.userMessage);
+      return;
+    }
+
     await repo.markNotificationSent(item.id);
   } catch (error) {
-    console.error(`[Notification Worker Error] Notification #${item.id} failed:`, error.message);
-    await repo.markNotificationFailed(item.id, error.message);
+    const classified = classifyAndSanitizeNotificationError(error?.message, item.channel);
+    console.error(
+      `[Notification Worker Error] Notification #${item.id} (${item.channel}, ${classified.category}):`,
+      classified.diagnostic || classified.userMessage
+    );
+
+    if (classified.category === 'consent_missing') {
+      await repo.markNotificationSkipped(item.id, classified.userMessage);
+      return;
+    }
+
+    await repo.markNotificationFailed(item.id, classified.userMessage, {
+      isPermanent: classified.isPermanent,
+      failureCategory: classified.category,
+      diagnostic: classified.diagnostic,
+    });
   }
 }
 
 /**
  * Run a single iteration of the queue worker
  */
-export async function runWorkerIteration(batchSize = 10) {
+export async function runWorkerIteration(batchSize = 10, options = {}) {
   if (isProcessing) return;
   isProcessing = true;
 
@@ -57,7 +87,7 @@ export async function runWorkerIteration(batchSize = 10) {
     await repo.recoverStaleProcessing(5);
 
     // 2. Claim queued notifications via atomic CAS (MariaDB 10.4.32 compatible)
-    const claimedItems = await repo.claimQueuedNotifications(batchSize);
+    const claimedItems = await repo.claimQueuedNotifications(batchSize, options);
 
     if (claimedItems.length > 0) {
       for (const item of claimedItems) {

@@ -271,13 +271,20 @@ describe('Phase 6: Course Content, Curriculum, Batches, Pricing & SEO Automated 
   // 2. Batches Tests
   // ==========================================
   describe('2. Batch Management (Section 11.2)', () => {
+    const formatDateOffset = (daysOffset) => {
+      const dt = new Date(Date.now() + daysOffset * 24 * 60 * 60 * 1000);
+      return dt.toISOString().slice(0, 10);
+    };
+    const futureStartDate = formatDateOffset(14);
+    const futureEndDate = formatDateOffset(60);
+
     it('POST /api/admin/courses/:id/batches should reject when total_seats < 1 with 400', async () => {
       const res = await request(app)
         .post(`/api/admin/courses/${testCourseId}/batches`)
         .set('Cookie', adminCookie)
         .send({
           batch_name: 'Invalid Batch',
-          start_date: '2026-11-01',
+          start_date: futureStartDate,
           total_seats: 0,
         });
 
@@ -291,8 +298,8 @@ describe('Phase 6: Course Content, Curriculum, Batches, Pricing & SEO Automated 
         .set('Cookie', adminCookie)
         .send({
           batch_name: 'Invalid Dates Batch',
-          start_date: '2026-12-01',
-          end_date: '2026-11-01',
+          start_date: futureEndDate,
+          end_date: futureStartDate,
           total_seats: 25,
         });
 
@@ -306,8 +313,8 @@ describe('Phase 6: Course Content, Curriculum, Batches, Pricing & SEO Automated 
         .set('Cookie', adminCookie)
         .send({
           batch_name: 'November 2026 Cohort',
-          start_date: '2026-11-15',
-          end_date: '2026-12-30',
+          start_date: futureStartDate,
+          end_date: futureEndDate,
           class_days: 'Mon-Fri',
           class_timing: '7 PM - 9 PM',
           total_seats: 30,

@@ -530,7 +530,7 @@ describe('Phase 4.3: Search Telemetry & Analytics Test Suite', () => {
         user: null,
       };
 
-      await courseController.search(req, res, () => {});
+      await courseController.search(req, res, () => { });
 
       assert.strictEqual(headersSet['X-Search-Id'], clientUuid);
       assert.strictEqual(responsePayload.data.search_id, clientUuid);
@@ -556,7 +556,7 @@ describe('Phase 4.3: Search Telemetry & Analytics Test Suite', () => {
         user: { id: 5 },
       };
 
-      await courseController.getCourses(req, res, () => {});
+      await courseController.getCourses(req, res, () => { });
 
       assert.ok(headersSet['X-Search-Id'], 'X-Search-Id header should be set when search is active');
       assert.strictEqual(isValidSearchId(headersSet['X-Search-Id']), true);
@@ -584,7 +584,7 @@ describe('Phase 4.3: Search Telemetry & Analytics Test Suite', () => {
         user: null,
       };
 
-      await courseController.getCourses(req, res, () => {});
+      await courseController.getCourses(req, res, () => { });
 
       assert.strictEqual(headersSet['X-Search-Id'], undefined);
 
@@ -650,7 +650,7 @@ describe('Phase 4.3: Search Telemetry & Analytics Test Suite', () => {
         user: { id: 9 },
       };
 
-      await telemetryController.recordClick(req, res, () => {});
+      await telemetryController.recordClick(req, res, () => { });
       assert.strictEqual(statusCode, 201);
       assert.strictEqual(responsePayload.success, true);
       assert.strictEqual(responsePayload.data.course_id, 1);
@@ -664,7 +664,7 @@ describe('Phase 4.3: Search Telemetry & Analytics Test Suite', () => {
       };
       const req = { query: { days: 30 } };
 
-      await telemetryController.getSearchOverview(req, res, () => {});
+      await telemetryController.getSearchOverview(req, res, () => { });
       assert.strictEqual(responsePayload.success, true);
       assert.strictEqual(responsePayload.data.total_searches, 100);
       assert.strictEqual(responsePayload.data.total_clicks, 65);
@@ -678,7 +678,7 @@ describe('Phase 4.3: Search Telemetry & Analytics Test Suite', () => {
       };
       const req = { query: { days: 90 } };
 
-      await telemetryController.cleanupTelemetry(req, res, () => {});
+      await telemetryController.cleanupTelemetry(req, res, () => { });
       assert.strictEqual(responsePayload.success, true);
       assert.strictEqual(responsePayload.data.deleted_events, 120);
       assert.strictEqual(responsePayload.data.deleted_clicks, 80);

@@ -42,6 +42,7 @@ router.get(
  */
 router.get(
   '/popular',
+  optionalAuth,
   validateQuery(discoveryQuerySchema),
   controller.getPopularCourses
 );
@@ -53,6 +54,7 @@ router.get(
  */
 router.get(
   '/trending',
+  optionalAuth,
   validateQuery(discoveryQuerySchema),
   controller.getTrendingCourses
 );
@@ -64,6 +66,7 @@ router.get(
  */
 router.get(
   '/courses/:idOrSlug/related',
+  optionalAuth,
   validateParams(courseIdOrSlugParamSchema),
   controller.getRelatedCourses
 );

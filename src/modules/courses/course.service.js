@@ -40,8 +40,8 @@ export async function getCourseReviews(courseId, pagination) {
   return findCourseReviews(courseId, pagination);
 }
 
-export async function searchCatalog(query) {
-  return repoSearchCatalog(query);
+export async function searchCatalog(query, userId = null) {
+  return repoSearchCatalog(query, userId);
 }
 
 export async function getCoursesAdmin(filters) {
@@ -91,12 +91,19 @@ export async function createCourse(data, actorId = null, ipAddress = null) {
   // 5. Sanitize HTML description
   const sanitizedDescription = sanitizeHtml(data.description);
 
-  // 6. Free course price normalization
+  // 6. Free course price normalization & paid course guard
   let price = Number(data.price);
   let offerPrice = data.offer_price !== undefined && data.offer_price !== null ? Number(data.offer_price) : null;
   if (data.is_free) {
     price = 0;
     offerPrice = null;
+  } else {
+    if (!Number.isFinite(price) || price <= 0) {
+      throw new AppError('Paid courses must have a valid positive price', 400);
+    }
+    if (offerPrice !== null && offerPrice > price) {
+      throw new AppError('Offer price cannot be greater than regular price', 400);
+    }
   }
 
   const courseData = {
@@ -180,10 +187,23 @@ export async function updateCourse(id, data, actorId = null, ipAddress = null) {
     updatePayload.description = sanitizeHtml(data.description);
   }
 
-  // 6. Free price normalization
-  if (data.is_free === true) {
+  // 6. Free price & discount integrity checks
+  const effectiveIsFree = data.is_free !== undefined ? Boolean(data.is_free) : Boolean(existing.is_free);
+  if (effectiveIsFree) {
     updatePayload.price = 0;
     updatePayload.offer_price = null;
+  } else {
+    const effectivePrice = data.price !== undefined ? Number(data.price) : Number(existing.price);
+    if (!Number.isFinite(effectivePrice) || effectivePrice <= 0) {
+      throw new AppError('Paid courses must have a valid positive price', 400);
+    }
+    const effectiveOfferPrice =
+      data.offer_price !== undefined
+        ? (data.offer_price !== null ? Number(data.offer_price) : null)
+        : (existing.offer_price !== null ? Number(existing.offer_price) : null);
+    if (effectiveOfferPrice !== null && effectiveOfferPrice > effectivePrice) {
+      throw new AppError('Offer price cannot be greater than regular price', 400);
+    }
   }
 
   await repoUpdateCourse(id, updatePayload);
