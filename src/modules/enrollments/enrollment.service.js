@@ -1,6 +1,7 @@
 import { getPool } from '../../config/db.js';
 import { recordAuditLog } from '../../utils/auditLogger.js';
 import { emitNotificationEvent } from '../notifications/notification.events.js';
+import { getLatestCounsellorForStudentCourse } from '../notifications/notification.repository.js';
 import {
   findCourseForEnrollment,
   findBatchForEnrollment,
@@ -127,6 +128,8 @@ export async function selfEnrollStudent(courseId, { batch_id = null } = {}, user
     ip_address: ip,
   });
 
+  const assignedCounsellorId = await getLatestCounsellorForStudentCourse(user.id, course.id).catch(() => null);
+
   emitNotificationEvent('course_booking_created', {
     booking_id: enrollmentId,
     course_id: course.id,
@@ -136,6 +139,7 @@ export async function selfEnrollStudent(courseId, { batch_id = null } = {}, user
     phone: user.phone,
     course_name: course.course_name,
     batch_name: selectedBatch?.batch_name || (batch_id ? `Batch #${batch_id}` : null),
+    assigned_to: assignedCounsellorId,
   }).catch(err => console.error('[Notification Event Error] course_booking_created:', err.message));
 
   return {
@@ -283,7 +287,9 @@ export async function createAdminEnrollment(data, user, ip) {
     ip_address: ip,
   });
 
-  // Emit notification using authoritative student details resolved from database
+  // Emit notification using authoritative student details and optional counsellor routing
+  const assignedCounsellorId = await getLatestCounsellorForStudentCourse(data.user_id, data.course_id).catch(() => null);
+
   await emitNotificationEvent('course_booking_created', {
     booking_id: enrollmentId,
     course_id: data.course_id,
@@ -293,6 +299,7 @@ export async function createAdminEnrollment(data, user, ip) {
     phone: studentUser.phone || null,
     course_name: course.course_name,
     batch_name: selectedBatch?.batch_name || (data.batch_id ? `Batch #${data.batch_id}` : null),
+    assigned_to: assignedCounsellorId,
   }).catch(err => console.error('[Notification Event Error] course_booking_created (admin):', err.message));
 
   return findEnrollmentById(enrollmentId);
@@ -327,24 +334,40 @@ export async function updateAdminEnrollment(id, updates, user, ip) {
     ip_address: ip,
   });
 
-  const isCancelled = updates.enrollment_status === 'cancelled' || updates.status === 'cancelled';
-  const wasCancelled = current.enrollment_status === 'cancelled';
-  if (isCancelled && !wasCancelled) {
-    // Resolve authoritative student details from database for notification delivery
+  const nextStatus = updated?.enrollment_status || updates.enrollment_status || updates.status;
+  const statusChanged = Boolean(nextStatus && nextStatus !== current.enrollment_status);
+  const isCancelled = nextStatus === 'cancelled' && current.enrollment_status !== 'cancelled';
+
+  if (statusChanged) {
     const pool = getPool();
     const [userRows] = await pool.query('SELECT id, name, email, phone FROM users WHERE id = ?', [current.user_id]);
     const studentUser = userRows[0] || {};
+    const assignedCounsellorId = await getLatestCounsellorForStudentCourse(current.user_id, current.course_id).catch(() => null);
 
-    await emitNotificationEvent('course_booking_cancelled', {
+    const commonPayload = {
       booking_id: id,
       course_id: current.course_id,
       user_id: current.user_id,
       student_name: studentUser.name || current.user_name || 'Learner',
       email: studentUser.email || current.user_email || null,
-      phone: studentUser.phone || null,
+      phone: studentUser.phone || current.user_phone || null,
       course_name: current.course_name,
-      reason: updates.notes || 'Cancelled by administrator',
-    }).catch(err => console.error('[Notification Event Error] course_booking_cancelled:', err.message));
+      batch_name: updated?.batch_name || current.batch_name || null,
+      assigned_to: assignedCounsellorId,
+      old_status: current.enrollment_status,
+      new_status: nextStatus,
+      reason: updates.notes || null,
+    };
+
+    if (isCancelled) {
+      await emitNotificationEvent('course_booking_cancelled', {
+        ...commonPayload,
+        reason: updates.notes || 'Cancelled by administrator',
+      }).catch(err => console.error('[Notification Event Error] course_booking_cancelled:', err.message));
+    } else {
+      await emitNotificationEvent('enrollment_status_changed', commonPayload)
+        .catch(err => console.error('[Notification Event Error] enrollment_status_changed:', err.message));
+    }
   }
 
   return updated;

@@ -669,6 +669,8 @@ describe('Phase 3C.2: Core Notification Fixes Verification Suite', () => {
     });
 
     it('7.5 whatsapp.transport.js should map parameters into components array in bodyPayload', async () => {
+      const prevMock = process.env.MOCK_NOTIFICATIONS;
+      process.env.MOCK_NOTIFICATIONS = 'true';
       notifRepo.getWhatsAppConsent = async () => ({ status: 'opted_in' });
 
       const testParams = [
@@ -676,18 +678,23 @@ describe('Phase 3C.2: Core Notification Fixes Verification Suite', () => {
         { type: 'text', text: 'React Native' },
       ];
 
-      const result = await sendWhatsAppMessage({
-        to: '919752509672',
-        template: 'demo_booking_confirmation',
-        parameters: testParams,
-      });
+      try {
+        const result = await sendWhatsAppMessage({
+          to: '919752509672',
+          template: 'demo_booking_confirmation',
+          parameters: testParams,
+        });
 
-      assert.strictEqual(result.success, true);
-      assert.ok(result.mock);
-      assert.ok(result.bodyPayload);
-      assert.strictEqual(result.bodyPayload.type, 'template');
-      assert.ok(result.bodyPayload.template.components);
-      assert.deepStrictEqual(result.bodyPayload.template.components[0].parameters, testParams);
+        assert.strictEqual(result.success, true);
+        assert.ok(result.mock);
+        assert.ok(result.bodyPayload);
+        assert.strictEqual(result.bodyPayload.type, 'template');
+        assert.ok(result.bodyPayload.template.components);
+        assert.deepStrictEqual(result.bodyPayload.template.components[0].parameters, testParams);
+      } finally {
+        if (prevMock === undefined) delete process.env.MOCK_NOTIFICATIONS;
+        else process.env.MOCK_NOTIFICATIONS = prevMock;
+      }
     });
   });
 });

@@ -98,6 +98,22 @@ export async function updateContactStatus(id, data, adminUserId, reqContext = {}
     user_agent: reqContext.userAgent,
   }).catch(() => {});
 
+  if (data.status && data.status !== existing.status) {
+    emitNotificationEvent('contact_status_changed', {
+      contact_id: id,
+      name: existing.name,
+      email: existing.email,
+      phone: existing.phone,
+      subject: existing.subject,
+      old_status: existing.status,
+      new_status: data.status,
+      assigned_to: updated?.assigned_to ?? existing.assigned_to ?? null,
+      admin_notes: data.admin_notes ?? updated?.admin_notes ?? null,
+    }).catch((err) => {
+      console.error('[Notification Event Error] contact_status_changed:', err.message);
+    });
+  }
+
   return updated;
 }
 
@@ -117,7 +133,7 @@ export async function assignContact(id, assignedTo, adminUserId, reqContext = {}
     }
   }
 
-  // No-op when assignment did not change; avoids duplicate audit churn
+  // No-op when assignment did not change; avoids duplicate audit/notification churn
   if (existing.assigned_to === normalizedAssigneeId) {
     return existing;
   }
@@ -134,6 +150,19 @@ export async function assignContact(id, assignedTo, adminUserId, reqContext = {}
     ip_address: reqContext.ip,
     user_agent: reqContext.userAgent,
   }).catch(() => {});
+
+  if (normalizedAssigneeId) {
+    emitNotificationEvent('contact_inquiry_assigned', {
+      contact_id: id,
+      name: existing.name,
+      email: existing.email,
+      phone: existing.phone,
+      subject: existing.subject,
+      assigned_to: normalizedAssigneeId,
+    }).catch((err) => {
+      console.error('[Notification Event Error] contact_inquiry_assigned:', err.message);
+    });
+  }
 
   return updated;
 }

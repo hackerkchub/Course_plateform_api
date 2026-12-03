@@ -48,7 +48,17 @@ export async function updateSetting(req, res, next) {
 
 export async function getLogs(req, res, next) {
   try {
-    const data = await repo.getNotificationLogs(req.query);
+    const data = await repo.getNotificationLogs({
+      channel: req.query.channel,
+      status: req.query.status,
+      eventType: req.query.eventType,
+      recipientRole: req.query.recipientRole,
+      fromDate: req.query.fromDate,
+      toDate: req.query.toDate,
+      search: req.query.search,
+      limit: req.query.limit,
+      offset: req.query.offset,
+    });
     res.json({ success: true, ...data });
   } catch (error) {
     next(error);
@@ -58,9 +68,21 @@ export async function getLogs(req, res, next) {
 export async function retryLog(req, res, next) {
   try {
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid notification log ID' });
+    }
+
+    const existing = await repo.getNotificationById(id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Notification record not found' });
+    }
+    if (existing.status === 'sent') {
+      return res.status(409).json({ success: false, message: 'Already delivered notifications cannot be resent' });
+    }
+
     const retried = await repo.retryNotification(id);
     if (!retried) {
-      return res.status(400).json({ success: false, message: 'Notification could not be retried (must be in failed status)' });
+      return res.status(400).json({ success: false, message: 'Notification could not be retried (must be in failed or skipped status)' });
     }
 
     await logAudit({
