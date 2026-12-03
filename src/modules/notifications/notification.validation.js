@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 export const updateNotificationSettingSchema = z.object({
   email_enabled: z.boolean().optional(),
-  sms_enabled: z.boolean().optional(),
   whatsapp_enabled: z.boolean().optional(),
   inapp_enabled: z.boolean().optional(),
   notify_super_admin: z.boolean().optional(),

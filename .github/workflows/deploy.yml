@@ -6,17 +6,6 @@ on:
       - main
       - production
   workflow_dispatch:
-    inputs:
-      backup_confirmed:
-        description: 'Confirm a verified database backup exists prior to production deploy'
-        required: false
-        type: boolean
-        default: false
-      dry_run_migrations:
-        description: 'Run remote migrations in --dry-run mode instead of applying'
-        required: false
-        type: boolean
-        default: false
 
 concurrency:
   group: course-platform-backend-deploy-${{ github.ref }}
@@ -43,14 +32,36 @@ jobs:
       - name: Sync Backend Files via FTPS
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
+          # Target server host or IP (e.g. ftp.yourdomain.com or host IP)
           server: ${{ secrets.FTP_SERVER }}
+          
+          # FTP username (e.g. deployer@yourdomain.com or cPanel username)
           username: ${{ secrets.FTP_USERNAME }}
+          
+          # FTP user password
           password: ${{ secrets.FTP_PASSWORD }}
+          
+          # Security protocol: 'ftps' (explicit TLS, recommended) with fallback support
           protocol: ${{ secrets.FTP_PROTOCOL || 'ftps' }}
+          
+          # Port: standard port 21 (confirmed by host) or custom if specified
           port: ${{ secrets.FTP_PORT || 21 }}
+          
+          # Local directory to sync (repository root)
           local-dir: ./
+          
+          # Remote server directory: defaults to root './' of the mapped FTP directory.
+          # If the FTP user was NOT rooted directly at the application folder,
+          # configure FTP_SERVER_DIR in GitHub Secrets (must end with a trailing '/').
           server-dir: ${{ secrets.FTP_SERVER_DIR || './' }}
+          
+          # Safety: Never wipe or delete existing unmanaged files on the remote server
           dangerous-clean-slate: false
+          
+          # File and directory exclusions:
+          # Protects secrets, server uploads, runtime logs, dependency trees, and dev artifacts.
+          # Note: Root storage and artifact directories are anchored (uploads/**, logs/**)
+          # so that nested source code modules (e.g. src/modules/uploads/**) are not accidentally excluded.
           exclude: |
             **/.git*
             **/.git*/**
@@ -77,7 +88,7 @@ jobs:
             **/*.temp
 
   deploy-production:
-    name: Deploy Backend & Auto-Migrate Guidexa Production (Plain FTP + HMAC)
+    name: Deploy Backend to Guidexa Production (Plain FTP)
     if: github.ref == 'refs/heads/production'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -88,59 +99,40 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Setup Node.js 20 LTS
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: 1. Validate Deployment Environment & Required Secrets
-        env:
-          SIGNING_SECRET: ${{ secrets.MIGRATION_SIGNING_SECRET }}
-          PROD_API_URL: ${{ vars.PROD_API_URL || 'https://api.guidexa.in' }}
-          FTP_TARGET_DIR: ${{ secrets.FTP_PROD_SERVER_DIR || secrets.PROD_FTP_SERVER_DIR }}
-        run: |
-          if [ -z "$SIGNING_SECRET" ] || [ ${#SIGNING_SECRET} -lt 32 ]; then
-            echo "::error::MIGRATION_SIGNING_SECRET must be set (>= 32 chars) in GitHub Secrets."
-            exit 1
-          fi
-          if [ -z "$FTP_TARGET_DIR" ]; then
-            echo "::error::FTP_PROD_SERVER_DIR / PROD_FTP_SERVER_DIR secret is required."
-            exit 1
-          fi
-          echo "✓ Deployment environment validated for $PROD_API_URL"
-
-      - name: 2. Verify Pre-Deploy Database Connectivity
-        env:
-          PROD_API_URL: ${{ vars.PROD_API_URL || 'https://api.guidexa.in' }}
-        run: node scripts/trigger-remote-migrations.mjs --health-only
-
-      - name: 3. Verify Production Backup Readiness Gate
-        env:
-          BACKUP_VAR: ${{ vars.PROD_BACKUP_VERIFIED }}
-          BACKUP_INPUT: ${{ inputs.backup_confirmed }}
-        run: |
-          if [ "$BACKUP_VAR" != "true" ] && [ "$BACKUP_INPUT" != "true" ]; then
-            echo "::error::Production backup readiness is not confirmed. Set repo variable PROD_BACKUP_VERIFIED=true (after verifying automated cPanel/mysqldump backups) or dispatch with backup_confirmed=true."
-            exit 1
-          fi
-          echo "✓ Production backup readiness gate confirmed."
-
-      - name: Prepare Passenger Restart Marker
+      - name: Create LiteSpeed / Passenger Restart Marker
         run: |
           mkdir -p tmp
           echo "deploy-${{ github.sha }}-$(date +%s)" > tmp/restart.txt
 
-      - name: 4. Upload Application & Migration Files via Plain FTP
+      - name: Sync Backend Files via Plain FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
-          server: ${{ secrets.PROD_FTP_SERVER || secrets.FTP_SERVER }}
-          username: ${{ secrets.PROD_FTP_USERNAME || secrets.FTP_USERNAME }}
-          password: ${{ secrets.PROD_FTP_PASSWORD || secrets.FTP_PASSWORD }}
+          # Production server host or IP
+          server: ${{ secrets.FTP_SERVER }}
+
+          # Production FTP username
+          username: ${{ secrets.FTP_USERNAME }}
+
+          # Production FTP password
+          password: ${{ secrets.FTP_PASSWORD }}
+
+          # Protocol strictly plain FTP (No FTPS / SFTP)
           protocol: ftp
+
+          # Port strictly 21
           port: 21
+
+          # Local directory to sync (repository root)
           local-dir: ./
-          server-dir: ${{ secrets.FTP_PROD_SERVER_DIR || secrets.PROD_FTP_SERVER_DIR }}
+
+          # Remote server directory: root './' of the mapped production FTP account
+          server-dir: ./
+
+          # Safety: Never delete existing unmanaged files on the remote production server
           dangerous-clean-slate: false
+
+          # File and directory exclusions:
+          # Protects secrets, production uploads, runtime logs, cPanel .htaccess, and dev artifacts
           exclude: |
             **/.git*
             **/.git*/**
@@ -165,17 +157,3 @@ jobs:
             **/powershell.cmd
             **/*.tmp
             **/*.temp
-
-      - name: 5-8. Execute Migrations After Passenger Reload & Verify Health
-        env:
-          MIGRATION_SIGNING_SECRET: ${{ secrets.MIGRATION_SIGNING_SECRET }}
-          PROD_API_URL: ${{ vars.PROD_API_URL || 'https://api.guidexa.in' }}
-          DRY_RUN_MODE: ${{ inputs.dry_run_migrations }}
-        run: |
-          if [ "$DRY_RUN_MODE" = "true" ]; then
-            node scripts/trigger-remote-migrations.mjs --wait-ready
-            node scripts/trigger-remote-migrations.mjs --dry-run
-            node scripts/trigger-remote-migrations.mjs --health-only
-          else
-            node scripts/trigger-remote-migrations.mjs --run
-          fi

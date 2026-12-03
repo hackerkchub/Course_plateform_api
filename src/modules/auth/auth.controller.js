@@ -8,10 +8,6 @@ import {
   getCurrentUser,
   updateCurrentUser,
 } from './auth.service.js';
-import {
-  verifyAdministratorInvitation,
-  acceptAdministratorInvitation,
-} from '../administrators/administrator.service.js';
 
 export async function googleLogin(req, res, next) {
   try {
@@ -92,24 +88,6 @@ export async function updateMe(req, res, next) {
   try {
     const updatedProfile = await updateCurrentUser(req.user.id, req.body);
     return sendSuccess(res, 'Profile updated successfully', updatedProfile, 200);
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function verifyAdminInvite(req, res, next) {
-  try {
-    const result = await verifyAdministratorInvitation(req.body.token);
-    return sendSuccess(res, 'Administrator invitation is valid', result, 200);
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function acceptAdminInvite(req, res, next) {
-  try {
-    const result = await acceptAdministratorInvitation(req.body.token, req.ip || null);
-    return sendSuccess(res, 'Administrator invitation accepted', result, 200);
   } catch (error) {
     next(error);
   }

@@ -1,7 +1,6 @@
 import { verifyAccessToken } from '../utils/token.js';
 import { sendError } from '../utils/response.js';
 import { getPool } from '../config/db.js';
-import { loadAdminPermissionsForAuthUser } from '../modules/administrators/administrator.repository.js';
 
 /**
  * Extracts access token from cookie or Authorization Bearer header
@@ -50,12 +49,9 @@ export async function authenticate(req, res, next) {
       return sendError(res, 'User account is inactive or blocked', [], 403);
     }
 
-    const permissions = await loadAdminPermissionsForAuthUser(user);
-
     req.user = {
       id: Number(user.id),
       role: user.role,
-      ...(permissions !== undefined ? { permissions } : {}),
     };
     return next();
   } catch (error) {

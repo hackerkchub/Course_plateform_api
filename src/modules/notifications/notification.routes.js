@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '../../middleware/authenticate.js';
-import { authorize, authorizePermission } from '../../middleware/authorize.js';
+import { authorize } from '../../middleware/authorize.js';
 import * as controller from './notification.controller.js';
 
 // Public / User WhatsApp consent router
@@ -10,11 +10,7 @@ notificationPublicRouter.get('/whatsapp/consent', controller.getWhatsAppConsentS
 
 // Admin notification management router
 export const notificationAdminRouter = Router();
-notificationAdminRouter.use(
-  authenticate,
-  authorize('admin', 'super_admin'),
-  authorizePermission('notifications')
-);
+notificationAdminRouter.use(authenticate, authorize('admin', 'super_admin'));
 
 notificationAdminRouter.get('/settings', controller.getSettings);
 notificationAdminRouter.patch('/settings/:eventType', controller.updateSetting);

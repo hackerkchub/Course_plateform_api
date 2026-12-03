@@ -506,20 +506,6 @@ export async function updateAdminDemoRequest(requestId, data, user, ip, options 
     const hasNewSchedule = newScheduleTime !== null;
     const scheduleChanged = hasNewSchedule && (!hadPreviousSchedule || newScheduleTime !== prevScheduleTime);
 
-    if (assignmentChanged && updated.assigned_to) {
-      await emitNotificationEvent('demo_request_assigned', {
-        demo_id: requestId,
-        reference_no: current.reference_no,
-        course_id: current.course_id,
-        user_id: current.user_id,
-        student_name: current.student_name,
-        student_email: current.student_email || current.email,
-        student_phone: current.student_phone || current.phone,
-        course_name: current.course_name,
-        assigned_to: updated.assigned_to,
-      }).catch(err => console.error('[Notification Event Error] demo_request_assigned:', err.message));
-    }
-
     if (isCancelled) {
       await emitNotificationEvent('demo_booking_cancelled', {
         demo_id: requestId,
@@ -579,20 +565,6 @@ export async function updateAdminDemoRequest(requestId, data, user, ip, options 
           assigned_to: updated.assigned_to,
         }).catch(err => console.error('[Notification Event Error] demo_booking_rescheduled:', err.message));
       }
-    } else if (statusChanged) {
-      await emitNotificationEvent('demo_status_changed', {
-        demo_id: requestId,
-        reference_no: current.reference_no,
-        course_id: current.course_id,
-        user_id: current.user_id,
-        student_name: current.student_name,
-        student_email: current.student_email || current.email,
-        student_phone: current.student_phone || current.phone,
-        course_name: current.course_name,
-        old_status: current.status,
-        new_status: updated.status,
-        assigned_to: updated.assigned_to,
-      }).catch(err => console.error('[Notification Event Error] demo_status_changed:', err.message));
     }
 
     return updated;

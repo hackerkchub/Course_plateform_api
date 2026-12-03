@@ -27,12 +27,7 @@ describe('Phase 2C - Instructor Management, Portal & Notifications Integration T
   let testCourse = null;
   let testBatch = null;
 
-  let prevMockNotifications;
-
   before(async () => {
-    prevMockNotifications = process.env.MOCK_NOTIFICATIONS;
-    process.env.MOCK_NOTIFICATIONS = 'true';
-
     // 1. Verify DB
     const [dbCheck] = await pool.query('SELECT DATABASE() as current_db');
     assert.strictEqual(dbCheck[0]?.current_db, 'course_platform_db');
@@ -117,11 +112,6 @@ describe('Phase 2C - Instructor Management, Portal & Notifications Integration T
     } catch (err) {
       console.error('Error during cleanup:', err.message);
     } finally {
-      if (prevMockNotifications === undefined) {
-        delete process.env.MOCK_NOTIFICATIONS;
-      } else {
-        process.env.MOCK_NOTIFICATIONS = prevMockNotifications;
-      }
       await pool.end();
     }
   });
@@ -453,9 +443,9 @@ describe('Phase 2C - Instructor Management, Portal & Notifications Integration T
       assert.ok(queued);
       assert.strictEqual(queued.status, 'queued');
 
-      // Run worker iteration targeted at this test-owned notification row (exercises atomic CAS + mocked transport)
+      // Run worker iterations until queued item is processed
       for (let i = 0; i < 5; i++) {
-        await runWorkerIteration(1, { targetId: queued.id });
+        await runWorkerIteration(50);
         const [check] = await pool.query('SELECT status FROM notifications WHERE id = ?', [queued.id]);
         if (check[0]?.status === 'sent') break;
       }
@@ -464,8 +454,6 @@ describe('Phase 2C - Instructor Management, Portal & Notifications Integration T
       const [rows] = await pool.query('SELECT status, sent_at FROM notifications WHERE id = ?', [queued.id]);
       assert.strictEqual(rows[0].status, 'sent');
       assert.ok(rows[0].sent_at !== null);
-
-      await pool.query('DELETE FROM notifications WHERE id = ?', [queued.id]);
     });
 
     it('4.5 Database trigger immutability prevents UPDATE/DELETE on audit_logs', async () => {

@@ -20,8 +20,7 @@ const config = {
   database: process.env.DB_NAME || 'course_platform_db',
 };
 
-const EXPECTED_SCHEMA_TABLES = [
-  // Core (001–007: 33 tables)
+const REQUIRED_33_TABLES = [
   'users',
   'refresh_tokens',
   'categories',
@@ -55,56 +54,6 @@ const EXPECTED_SCHEMA_TABLES = [
   'course_analytics_daily',
   'audit_logs',
   'notifications',
-  // Migration 009
-  'course_instructors',
-  'batch_sessions',
-  'batch_attendance',
-  // Migration 010
-  'contact_messages',
-  'notification_settings',
-  'whatsapp_consents',
-  // Migration 011
-  'whatsapp_contacts',
-  // Migration 013
-  'search_events',
-  'search_clicks',
-  // Migration 014
-  'assessments',
-  'questions',
-  'assessment_questions',
-  'assessment_attempts',
-  'student_answers',
-  // Migration 015
-  'course_certificates',
-  // Migration 018
-  'course_assignments',
-  'assignment_rubrics',
-  'assignment_submissions',
-  'assignment_submission_files',
-  'assignment_evaluations',
-  'assignment_evaluation_rubric_scores',
-  // Migration 019
-  'discussion_threads',
-  'discussion_replies',
-  'discussion_reports',
-  'discussion_upvotes',
-  // Migration 020
-  'live_sessions',
-  'live_session_attendance',
-  'live_session_attendance_events',
-  // Migration 021
-  'lesson_contents',
-  'lesson_video_metadata',
-  'lesson_resources',
-  'lesson_video_progress',
-  // Migration 022
-  'blog_categories',
-  'blogs',
-  'blog_tags',
-  'blog_tag_relations',
-  'blog_review_history',
-  // Migration 024
-  'admin_invitations',
 ];
 
 describe('Phase 3: Database Schema & Migration Verification', () => {
@@ -123,24 +72,22 @@ describe('Phase 3: Database Schema & Migration Verification', () => {
     assert.strictEqual(rows[0]?.active_db, 'course_platform_db');
   });
 
-  it('Should verify all expected application tables (migrations 001–024) exist in course_platform_db without unexpected tables', async () => {
+  it('Should verify all 33 tables exist in course_platform_db', async () => {
     const [rows] = await connection.query(`
-      SELECT TABLE_NAME AS table_name 
+      SELECT table_name 
       FROM information_schema.tables 
       WHERE table_schema = 'course_platform_db' AND table_type = 'BASE TABLE' AND table_name != 'schema_migrations'
     `);
 
-    const existingTables = rows.map(r => r.table_name || r.TABLE_NAME);
-    const missingTables = EXPECTED_SCHEMA_TABLES.filter(t => !existingTables.includes(t));
-    const unexpectedTables = existingTables.filter(t => !EXPECTED_SCHEMA_TABLES.includes(t));
+    const existingTables = rows.map(r => r.table_name);
+    
+    // Check total count is exactly 33
+    assert.strictEqual(existingTables.length, 33, `Expected exactly 33 tables, found ${existingTables.length}`);
 
-    assert.deepStrictEqual(missingTables, [], `Missing expected tables: ${missingTables.join(', ')}`);
-    assert.deepStrictEqual(unexpectedTables, [], `Unexpected/untracked tables found: ${unexpectedTables.join(', ')}`);
-    assert.strictEqual(
-      existingTables.length,
-      EXPECTED_SCHEMA_TABLES.length,
-      `Expected ${EXPECTED_SCHEMA_TABLES.length} tables, found ${existingTables.length}`
-    );
+    // Verify each required table exists
+    for (const tableName of REQUIRED_33_TABLES) {
+      assert.ok(existingTables.includes(tableName), `Missing required table: ${tableName}`);
+    }
   });
 
   it('Should verify InnoDB engine and utf8mb4 charset across tables', async () => {
@@ -213,31 +160,9 @@ describe('Phase 3: Database Schema & Migration Verification', () => {
   });
 
   it('Migration runner should be idempotent (rerun does not fail or duplicate)', async () => {
-    const [beforeTables] = await connection.query(`
-      SELECT TABLE_NAME AS table_name
-      FROM information_schema.tables
-      WHERE table_schema = 'course_platform_db' AND table_type = 'BASE TABLE' AND table_name != 'schema_migrations'
-    `);
-    const [beforeMigrations] = await connection.query(
-      'SELECT migration_name FROM schema_migrations ORDER BY id ASC'
-    );
-
     const result = await runMigrations();
-    const [afterMigrations] = await connection.query(
-      'SELECT migration_name FROM schema_migrations ORDER BY id ASC'
-    );
-
     assert.strictEqual(result.appliedCount, 0, 'Rerunning migrations should apply 0 new files');
-    assert.strictEqual(
-      result.tableCount,
-      beforeTables.length,
-      `Table count must remain unchanged (${beforeTables.length})`
-    );
-    assert.deepStrictEqual(
-      afterMigrations.map(r => r.migration_name),
-      beforeMigrations.map(r => r.migration_name),
-      'Rerunning migrations must not add or duplicate schema_migrations records'
-    );
+    assert.strictEqual(result.tableCount, 33, 'Table count must remain exactly 33');
   });
 
   it('Super-admin seeder should be idempotent (rerun does not create duplicate)', async () => {

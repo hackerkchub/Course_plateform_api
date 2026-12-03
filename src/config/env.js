@@ -42,9 +42,6 @@ const envSchema = z.object({
 
   // Super Admin Email for initial seed
   SUPER_ADMIN_EMAIL: z.string().email('SUPER_ADMIN_EMAIL must be a valid email address'),
-
-  // Internal HMAC Migration Endpoint Secret (Optional locally; required in production to trigger /api/internal/migrations/*)
-  MIGRATION_SIGNING_SECRET: z.string().optional(),
 });
 
 let validatedEnv;
