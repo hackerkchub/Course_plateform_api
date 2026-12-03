@@ -27,11 +27,11 @@ import * as controller from './assessment.controller.js';
 // 1. Student Assessment Routes
 // ---------------------------------------------------------------------------
 const studentAssessmentRoutes = Router();
-studentAssessmentRoutes.use(authenticate);
 
 // Course assessments listing
 studentAssessmentRoutes.get(
   '/courses/:courseId/assessments',
+  authenticate,
   validateParams(courseIdParamSchema),
   controller.getCourseAssessments
 );
@@ -39,6 +39,7 @@ studentAssessmentRoutes.get(
 // Assessment details before starting
 studentAssessmentRoutes.get(
   '/assessments/:assessmentId',
+  authenticate,
   validateParams(assessmentIdParamSchema),
   controller.getAssessmentStudentDetails
 );
@@ -46,6 +47,7 @@ studentAssessmentRoutes.get(
 // Start or resume assessment attempt
 studentAssessmentRoutes.post(
   '/assessments/:assessmentId/start',
+  authenticate,
   validateParams(assessmentIdParamSchema),
   controller.startAssessmentAttempt
 );
@@ -53,6 +55,7 @@ studentAssessmentRoutes.post(
 // Save in-progress answer
 studentAssessmentRoutes.post(
   '/assessments/attempts/:attemptId/answers',
+  authenticate,
   validateParams(attemptIdParamSchema),
   validateBody(saveAnswerSchema),
   controller.saveStudentAnswer
@@ -61,6 +64,7 @@ studentAssessmentRoutes.post(
 // Submit assessment attempt
 studentAssessmentRoutes.post(
   '/assessments/attempts/:attemptId/submit',
+  authenticate,
   validateParams(attemptIdParamSchema),
   validateBody(submitAttemptSchema),
   controller.submitAssessmentAttempt
@@ -69,6 +73,7 @@ studentAssessmentRoutes.post(
 // View evaluated results / review mode
 studentAssessmentRoutes.get(
   '/assessments/attempts/:attemptId/result',
+  authenticate,
   validateParams(attemptIdParamSchema),
   controller.getAttemptResult
 );

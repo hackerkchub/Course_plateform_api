@@ -1,6 +1,7 @@
 import { getPool } from '../../config/db.js';
 import { interpolateWhatsAppMessage, buildClickToChatUrl, DEFAULT_MESSAGE_TEMPLATE, buildCourseUrl } from '../whatsapp/whatsapp.service.js';
 import { normalizeSearchQuery } from '../../utils/searchNormalizer.js';
+import { normalizeCoursePricing, fetchActiveOffersByCourseIds } from './course.pricing.js';
 
 /**
  * Builds reusable SQL CASE relevance scoring expressions and WHERE candidate filter
@@ -396,14 +397,33 @@ export function buildPublishedCoursesQuery(filters = {}, userId = null) {
     params.push(filters.mode);
   }
 
+  if (filters.is_free !== undefined && filters.is_free !== null && filters.is_free !== '') {
+    if (filters.is_free === true || filters.is_free === 'true' || filters.is_free === '1' || filters.is_free === 1) {
+      conditions.push('(co.is_free = 1 OR COALESCE(co.offer_price, co.price) <= 0)');
+    } else if (filters.is_free === false || filters.is_free === 'false' || filters.is_free === '0' || filters.is_free === 0) {
+      conditions.push('co.is_free = 0 AND COALESCE(co.offer_price, co.price) > 0');
+    }
+  }
+
   if (filters.min_price !== undefined && !isNaN(filters.min_price)) {
-    conditions.push('COALESCE(co.offer_price, co.price) >= ?');
-    params.push(Number(filters.min_price));
+    const minVal = Number(filters.min_price);
+    if (minVal > 0) {
+      conditions.push('co.is_free = 0 AND COALESCE(co.offer_price, co.price) >= ?');
+      params.push(minVal);
+    } else {
+      conditions.push('COALESCE(co.offer_price, co.price) >= ?');
+      params.push(minVal);
+    }
   }
 
   if (filters.max_price !== undefined && !isNaN(filters.max_price)) {
-    conditions.push('COALESCE(co.offer_price, co.price) <= ?');
-    params.push(Number(filters.max_price));
+    const maxVal = Number(filters.max_price);
+    if (maxVal === 0) {
+      conditions.push('(co.is_free = 1 OR COALESCE(co.offer_price, co.price) <= 0)');
+    } else {
+      conditions.push('COALESCE(co.offer_price, co.price) <= ?');
+      params.push(maxVal);
+    }
   }
 
   if (filters.has_offer === true || filters.has_offer === 'true') {
@@ -476,9 +496,12 @@ export function buildPublishedCoursesQuery(filters = {}, userId = null) {
      WHERE ${whereClause}`;
   const countParams = [...params];
 
+  const hasUser = Number.isInteger(Number(userId)) && Number(userId) > 0;
+  const uid = hasUser ? Number(userId) : null;
   const relevanceSelect = isSearchActive ? `${searchExpressions.caseSql} AS relevance_score,` : '';
   const courseParams = [
     ...(isSearchActive ? searchExpressions.caseParams : []),
+    ...(hasUser ? [uid, uid] : []),
     ...params,
     limit,
     offset,
@@ -488,7 +511,7 @@ export function buildPublishedCoursesQuery(filters = {}, userId = null) {
     SELECT 
       co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url, co.alt_text,
       co.course_level, co.language, co.mode, co.duration_hours, co.total_lessons,
-      co.price, co.offer_price, co.currency, co.is_featured, co.is_new, co.is_trending,
+      co.price, co.offer_price, co.is_free, co.currency, co.is_featured, co.is_new, co.is_trending,
       co.rating_avg, co.rating_count, co.total_views, co.enrollment_count,
       c.name AS category_name, c.slug AS category_slug,
       sc.name AS subcategory_name, sc.slug AS subcategory_slug,
@@ -497,8 +520,8 @@ export function buildPublishedCoursesQuery(filters = {}, userId = null) {
       ${relevanceSelect}
       (SELECT MIN(cb.start_date) FROM course_batches cb WHERE cb.course_id = co.id AND cb.start_date >= CURDATE() AND cb.status = 'open') AS next_batch_start,
       (SELECT SUM(cb.seats_available) FROM course_batches cb WHERE cb.course_id = co.id AND cb.start_date >= CURDATE() AND cb.status = 'open') AS total_seats_available,
-      ${userId ? `EXISTS(SELECT 1 FROM wishlists w WHERE w.course_id = co.id AND w.user_id = ${Number(userId)})` : '0'} AS is_wishlisted,
-      ${userId ? `EXISTS(SELECT 1 FROM course_enrollments ce WHERE ce.course_id = co.id AND ce.user_id = ${Number(userId)} AND ce.enrollment_status = 'active')` : '0'} AS is_enrolled
+      ${hasUser ? 'EXISTS(SELECT 1 FROM wishlists w WHERE w.course_id = co.id AND w.user_id = ?)' : '0'} AS is_wishlisted,
+      ${hasUser ? "EXISTS(SELECT 1 FROM course_enrollments ce WHERE ce.course_id = co.id AND ce.user_id = ? AND ce.enrollment_status IN ('active', 'completed'))" : '0'} AS is_enrolled
     FROM courses co
     JOIN categories c ON c.id = co.category_id
     JOIN subcategories sc ON sc.id = co.subcategory_id
@@ -533,12 +556,24 @@ export async function findPublishedCourses(filters = {}, userId = null) {
   const total = Number(countRows[0]?.total || 0);
 
   const [courseRows] = await pool.query(queryData.courseSql, queryData.courseParams);
+  const activeOffersMap = await fetchActiveOffersByCourseIds(courseRows.map(c => c.id), pool);
 
   const courses = courseRows.map(c => {
-    const priceNum = Number(c.price);
-    const offerPriceNum = c.offer_price !== null ? Number(c.offer_price) : null;
-    const hasOffer = offerPriceNum !== null && offerPriceNum < priceNum;
-    const discountPercentage = hasOffer ? Math.round(((priceNum - offerPriceNum) / priceNum) * 100) : 0;
+    const normalizedPricing = normalizeCoursePricing({
+      price: c.price,
+      offer_price: c.offer_price,
+      is_free: c.is_free,
+      currency: c.currency,
+      activeOffer: activeOffersMap.get(Number(c.id)) || null,
+      courseId: c.id,
+    });
+    const ratingAvg = Number(c.rating_avg || 0);
+    const ratingCount = Number(c.rating_count || 0);
+    const isFeatured = Boolean(c.is_featured);
+    const isNew = Boolean(c.is_new);
+    const isTrending = Boolean(c.is_trending);
+    const isWishlisted = Boolean(c.is_wishlisted);
+    const isEnrolled = Boolean(c.is_enrolled);
 
     return {
       id: Number(c.id),
@@ -548,6 +583,18 @@ export async function findPublishedCourses(filters = {}, userId = null) {
       short_description: c.short_description,
       thumbnail_url: c.thumbnail_url,
       alt_text: c.alt_text,
+      category: {
+        name: c.category_name,
+        slug: c.category_slug,
+      },
+      subcategory: {
+        name: c.subcategory_name,
+        slug: c.subcategory_slug,
+      },
+      category_name: c.category_name,
+      category_slug: c.category_slug,
+      subcategory_name: c.subcategory_name,
+      subcategory_slug: c.subcategory_slug,
       course_level: c.course_level,
       language: c.language,
       mode: c.mode,
@@ -558,20 +605,38 @@ export async function findPublishedCourses(filters = {}, userId = null) {
         name: c.instructor_name,
         photo_url: c.instructor_photo_url,
       } : null,
+      // Canonical flat pricing fields used across frontend cards
+      price: normalizedPricing.price,
+      offer_price: normalizedPricing.offer_price,
+      is_free: normalizedPricing.is_free,
+      has_offer: normalizedPricing.offer_active,
+      discount_percentage: normalizedPricing.discount_percentage,
+      currency: normalizedPricing.currency,
+      pricing_status: normalizedPricing.pricing_status,
+      // Nested pricing object preserved for API compatibility
       pricing: {
-        price: priceNum,
-        offer_price: offerPriceNum,
-        discount_percentage: discountPercentage,
-        offer_active: hasOffer,
+        price: normalizedPricing.price,
+        offer_price: normalizedPricing.offer_price,
+        selling_price: normalizedPricing.selling_price,
+        discount_percentage: normalizedPricing.discount_percentage,
+        offer_active: normalizedPricing.offer_active,
+        is_free: normalizedPricing.is_free,
+        currency: normalizedPricing.currency,
+        pricing_status: normalizedPricing.pricing_status,
       },
+      rating_avg: ratingAvg,
+      rating_count: ratingCount,
       rating: {
-        average: Number(c.rating_avg || 0),
-        count: Number(c.rating_count || 0),
+        average: ratingAvg,
+        count: ratingCount,
       },
+      is_featured: isFeatured,
+      is_new: isNew,
+      is_trending: isTrending,
       badges: {
-        is_featured: Boolean(c.is_featured),
-        is_new: Boolean(c.is_new),
-        is_trending: Boolean(c.is_trending),
+        is_featured: isFeatured,
+        is_new: isNew,
+        is_trending: isTrending,
       },
       demo_enabled: Boolean(c.demo_enabled),
       seats_available: Number(c.total_seats_available || 0),
@@ -580,9 +645,11 @@ export async function findPublishedCourses(filters = {}, userId = null) {
         total_views: Number(c.total_views || 0),
         enrollment_count: Number(c.enrollment_count || 0),
       },
+      is_wishlisted: isWishlisted,
+      is_enrolled: isEnrolled,
       user_state: {
-        wishlisted: Boolean(c.is_wishlisted),
-        enrolled: Boolean(c.is_enrolled),
+        wishlisted: isWishlisted,
+        enrolled: isEnrolled,
       },
     };
   });
@@ -615,6 +682,10 @@ export async function findCourseBySlug(slug, userId = null) {
       newSlug: historyRows[0].current_slug,
     };
   }
+
+  const hasUser = Number.isInteger(Number(userId)) && Number(userId) > 0;
+  const uid = hasUser ? Number(userId) : null;
+  const slugParams = hasUser ? [uid, uid, uid, slug] : [slug];
 
   // 2. Fetch main course record with category, subcategory, instructor, seo, demo, eligibility, benefits, enrollment_settings
   const [rows] = await pool.query(`
@@ -650,9 +721,9 @@ export async function findCourseBySlug(slug, userId = null) {
       cb.resume_support, cb.placement_assistance, cb.internship_support, cb.project_count,
       cb.lifetime_access, cb.access_duration_days,
       ces.enrollment_limit, ces.enrollment_start_at, ces.enrollment_end_at, ces.drip_content_enabled,
-      ${userId ? `EXISTS(SELECT 1 FROM wishlists w WHERE w.course_id = co.id AND w.user_id = ${Number(userId)})` : '0'} AS is_wishlisted,
-      ${userId ? `EXISTS(SELECT 1 FROM course_enrollments ce WHERE ce.course_id = co.id AND ce.user_id = ${Number(userId)} AND ce.enrollment_status = 'active')` : '0'} AS is_enrolled,
-      ${userId ? `EXISTS(SELECT 1 FROM demo_requests dr WHERE dr.course_id = co.id AND dr.user_id = ${Number(userId)} AND dr.deleted_at IS NULL)` : '0'} AS has_demo_request
+      ${hasUser ? 'EXISTS(SELECT 1 FROM wishlists w WHERE w.course_id = co.id AND w.user_id = ?)' : '0'} AS is_wishlisted,
+      ${hasUser ? "EXISTS(SELECT 1 FROM course_enrollments ce WHERE ce.course_id = co.id AND ce.user_id = ? AND ce.enrollment_status IN ('active', 'completed'))" : '0'} AS is_enrolled,
+      ${hasUser ? 'EXISTS(SELECT 1 FROM demo_requests dr WHERE dr.course_id = co.id AND dr.user_id = ? AND dr.deleted_at IS NULL)' : '0'} AS has_demo_request
     FROM courses co
     JOIN categories c ON c.id = co.category_id
     JOIN subcategories sc ON sc.id = co.subcategory_id
@@ -666,7 +737,7 @@ export async function findCourseBySlug(slug, userId = null) {
       AND co.status = 'published' AND co.deleted_at IS NULL
       AND c.status = 'active' AND c.deleted_at IS NULL
       AND sc.status = 'active' AND sc.deleted_at IS NULL
-  `, [slug]);
+  `, slugParams);
 
   if (rows.length === 0) {
     return null;
@@ -770,20 +841,15 @@ export async function findCourseBySlug(slug, userId = null) {
     ORDER BY installment_count ASC
   `, [courseId]);
 
-  // 10. Pricing calculations
-  const priceNum = Number(course.price);
-  let finalOfferPrice = course.offer_price !== null ? Number(course.offer_price) : null;
-
-  if (activeOffer) {
-    if (activeOffer.discount_type === 'percentage') {
-      finalOfferPrice = Math.max(0, Number((priceNum - (priceNum * Number(activeOffer.discount_value) / 100)).toFixed(2)));
-    } else if (activeOffer.discount_type === 'fixed') {
-      finalOfferPrice = Math.max(0, Number((priceNum - Number(activeOffer.discount_value)).toFixed(2)));
-    }
-  }
-
-  const hasOffer = finalOfferPrice !== null && finalOfferPrice < priceNum;
-  const discountPercentage = hasOffer ? Math.round(((priceNum - finalOfferPrice) / priceNum) * 100) : 0;
+  // 10. Normalized pricing calculation
+  const normalizedPricing = normalizeCoursePricing({
+    price: course.price,
+    offer_price: course.offer_price,
+    is_free: course.is_free,
+    currency: course.currency,
+    activeOffer,
+    courseId: course.id,
+  });
 
   // Resolve active WhatsApp contact
   let whatsappInfo = { available: false };
@@ -886,13 +952,16 @@ export async function findCourseBySlug(slug, userId = null) {
       photo_url: course.ins_photo_url,
     } : null,
     pricing: {
-      price: priceNum,
-      offer_price: finalOfferPrice,
-      discount_percentage: discountPercentage,
-      currency: course.currency,
+      price: normalizedPricing.price,
+      offer_price: normalizedPricing.offer_price,
+      selling_price: normalizedPricing.selling_price,
+      discount_percentage: normalizedPricing.discount_percentage,
+      offer_active: normalizedPricing.offer_active,
+      currency: normalizedPricing.currency,
+      pricing_status: normalizedPricing.pricing_status,
       tax_inclusive: Boolean(course.tax_inclusive),
       gst_percentage: Number(course.gst_percentage),
-      is_free: Boolean(course.is_free),
+      is_free: normalizedPricing.is_free,
       offer: activeOffer ? {
         offer_name: activeOffer.offer_name,
         discount_type: activeOffer.discount_type,
@@ -1009,8 +1078,11 @@ export async function findCourseBySlug(slug, userId = null) {
     whatsapp: whatsappInfo,
     user_state: {
       wishlisted: Boolean(course.is_wishlisted),
+      is_wishlisted: Boolean(course.is_wishlisted),
       enrolled: Boolean(course.is_enrolled),
+      is_enrolled: Boolean(course.is_enrolled),
       demo_requested: Boolean(course.has_demo_request),
+      has_demo_request: Boolean(course.has_demo_request),
     },
     times: {
       published_at: course.published_at,
@@ -1062,7 +1134,7 @@ export async function findCourseReviews(courseId, { page = 1, limit = 10, sort =
   };
 }
 
-export function buildCourseSearchQuery({ q, limit = 10 }) {
+export function buildCourseSearchQuery({ q, limit = 10, userId = null }) {
   const norm = normalizeSearchQuery(q);
   const searchLimit = Number.isInteger(Number(limit)) && Number(limit) > 0 ? Number(limit) : 10;
 
@@ -1078,15 +1150,25 @@ export function buildCourseSearchQuery({ q, limit = 10 }) {
   }
 
   const ranking = buildSearchRankingExpressions(norm);
+  const hasUser = Number.isInteger(Number(userId)) && Number(userId) > 0;
+  const uid = hasUser ? Number(userId) : null;
 
   const sql = `
       SELECT 
-        co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url,
-        c.slug AS category_slug, sc.slug AS subcategory_slug,
+        co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url, co.alt_text,
+        co.course_level, co.language, co.mode, co.duration_hours, co.total_lessons,
+        co.price, co.offer_price, co.is_free, co.currency,
+        co.rating_avg, co.rating_count, co.is_featured, co.is_new, co.is_trending,
+        c.name AS category_name, c.slug AS category_slug,
+        sc.name AS subcategory_name, sc.slug AS subcategory_slug,
+        ins.id AS instructor_id, ins.name AS instructor_name, ins.photo_url AS instructor_photo_url,
+        ${hasUser ? 'EXISTS(SELECT 1 FROM wishlists w WHERE w.course_id = co.id AND w.user_id = ?)' : '0'} AS is_wishlisted,
+        ${hasUser ? "EXISTS(SELECT 1 FROM course_enrollments ce WHERE ce.course_id = co.id AND ce.user_id = ? AND ce.enrollment_status IN ('active', 'completed'))" : '0'} AS is_enrolled,
         ${ranking.caseSql} AS relevance_score
       FROM courses co
       JOIN categories c ON c.id = co.category_id
       JOIN subcategories sc ON sc.id = co.subcategory_id
+      LEFT JOIN instructors ins ON ins.id = co.instructor_id
       WHERE ${ranking.whereSql}
         AND co.status = 'published' AND co.deleted_at IS NULL
         AND c.status = 'active' AND c.deleted_at IS NULL
@@ -1099,7 +1181,7 @@ export function buildCourseSearchQuery({ q, limit = 10 }) {
       LIMIT ?
   `.trim();
 
-  const params = [...ranking.caseParams, ...ranking.whereParams, searchLimit];
+  const params = [...(hasUser ? [uid, uid] : []), ...ranking.caseParams, ...ranking.whereParams, searchLimit];
 
   return {
     sql,
@@ -1111,7 +1193,7 @@ export function buildCourseSearchQuery({ q, limit = 10 }) {
   };
 }
 
-export async function searchCatalog({ q, type = 'all', limit = 10 }) {
+export async function searchCatalog({ q, type = 'all', limit = 10 }, userId = null) {
   const pool = getPool();
   const norm = normalizeSearchQuery(q);
   const searchLimit = Number.isInteger(Number(limit)) && Number(limit) > 0 ? Number(limit) : 10;
@@ -1127,16 +1209,89 @@ export async function searchCatalog({ q, type = 'all', limit = 10 }) {
 
   // Search courses
   if (type === 'all' || type === 'course') {
-    const queryData = buildCourseSearchQuery({ q: norm.normalizedQuery, limit: searchLimit });
+    const queryData = buildCourseSearchQuery({ q: norm.normalizedQuery, limit: searchLimit, userId });
     const [courses] = await pool.query(queryData.sql, queryData.params);
+    const activeOffersMap = await fetchActiveOffersByCourseIds(courses.map(c => c.id), pool);
 
-    result.courses = courses.map(c => ({
-      id: Number(c.id),
-      name: c.course_name,
-      slug: c.slug,
-      url: `/courses/${c.category_slug}/${c.subcategory_slug}/${c.slug}`,
-      thumbnail_url: c.thumbnail_url,
-    }));
+    result.courses = courses.map(c => {
+      const normalizedPricing = normalizeCoursePricing({
+        price: c.price,
+        offer_price: c.offer_price,
+        is_free: c.is_free,
+        currency: c.currency,
+        activeOffer: activeOffersMap.get(Number(c.id)) || null,
+        courseId: c.id,
+      });
+      const ratingAvg = Number(c.rating_avg || 0);
+      const ratingCount = Number(c.rating_count || 0);
+      const isWishlisted = Boolean(c.is_wishlisted);
+      const isEnrolled = Boolean(c.is_enrolled);
+
+      return {
+        id: Number(c.id),
+        name: c.course_name,
+        course_name: c.course_name,
+        slug: c.slug,
+        url: `/courses/${c.category_slug}/${c.subcategory_slug}/${c.slug}`,
+        short_description: c.short_description,
+        thumbnail_url: c.thumbnail_url,
+        alt_text: c.alt_text,
+        category: {
+          name: c.category_name,
+          slug: c.category_slug,
+        },
+        subcategory: {
+          name: c.subcategory_name,
+          slug: c.subcategory_slug,
+        },
+        category_name: c.category_name,
+        category_slug: c.category_slug,
+        subcategory_name: c.subcategory_name,
+        subcategory_slug: c.subcategory_slug,
+        instructor: c.instructor_id ? {
+          id: Number(c.instructor_id),
+          name: c.instructor_name,
+          photo_url: c.instructor_photo_url,
+        } : null,
+        course_level: c.course_level,
+        language: c.language,
+        mode: c.mode,
+        duration_hours: Number(c.duration_hours || 0),
+        total_lessons: Number(c.total_lessons || 0),
+        price: normalizedPricing.price,
+        offer_price: normalizedPricing.offer_price,
+        is_free: normalizedPricing.is_free,
+        has_offer: normalizedPricing.offer_active,
+        discount_percentage: normalizedPricing.discount_percentage,
+        currency: normalizedPricing.currency,
+        pricing_status: normalizedPricing.pricing_status,
+        pricing: {
+          price: normalizedPricing.price,
+          offer_price: normalizedPricing.offer_price,
+          selling_price: normalizedPricing.selling_price,
+          discount_percentage: normalizedPricing.discount_percentage,
+          offer_active: normalizedPricing.offer_active,
+          is_free: normalizedPricing.is_free,
+          currency: normalizedPricing.currency,
+          pricing_status: normalizedPricing.pricing_status,
+        },
+        rating_avg: ratingAvg,
+        rating_count: ratingCount,
+        rating: {
+          average: ratingAvg,
+          count: ratingCount,
+        },
+        is_featured: Boolean(c.is_featured),
+        is_new: Boolean(c.is_new),
+        is_trending: Boolean(c.is_trending),
+        is_wishlisted: isWishlisted,
+        is_enrolled: isEnrolled,
+        user_state: {
+          wishlisted: isWishlisted,
+          enrolled: isEnrolled,
+        },
+      };
+    });
   }
 
   // Search categories

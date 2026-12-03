@@ -1,16 +1,29 @@
 import { getPool } from '../../config/db.js';
+import { normalizeCoursePricing, fetchActiveOffersByCourseIds } from '../courses/course.pricing.js';
 
 /**
  * Format a raw database course row into a clean public course object.
  * @param {object} row
+ * @param {object|null} activeOffer
  * @returns {object}
  */
-export function formatDiscoveryCourse(row) {
+export function formatDiscoveryCourse(row, activeOffer = null) {
   if (!row) return null;
 
-  const priceNum = Number(row.price || 0);
-  const offerPriceNum = row.offer_price !== null && row.offer_price !== undefined ? Number(row.offer_price) : null;
-  const hasOffer = offerPriceNum !== null && offerPriceNum < priceNum;
+  const normalizedPricing = normalizeCoursePricing({
+    price: row.price,
+    offer_price: row.offer_price,
+    is_free: row.is_free,
+    currency: row.currency,
+    activeOffer,
+    courseId: row.id,
+  });
+  const ratingAvg = Number(row.rating_avg || 0);
+  const ratingCount = Number(row.rating_count || 0);
+  const isWishlisted = Boolean(row.is_wishlisted);
+  const isFeatured = Boolean(row.is_featured);
+  const isNew = Boolean(row.is_new);
+  const isTrending = Boolean(row.is_trending);
 
   // Process tags
   let tags = [];
@@ -50,17 +63,43 @@ export function formatDiscoveryCourse(row) {
     duration_hours: Number(row.duration_hours || 0),
     thumbnail_url: row.thumbnail_url || null,
     banner_url: row.banner_url || null,
-    price: priceNum,
-    offer_price: offerPriceNum,
-    has_offer: hasOffer,
-    currency: row.currency || 'INR',
-    is_featured: Boolean(row.is_featured),
-    is_new: Boolean(row.is_new),
-    is_trending: Boolean(row.is_trending),
+    price: normalizedPricing.price,
+    offer_price: normalizedPricing.offer_price,
+    is_free: normalizedPricing.is_free,
+    has_offer: normalizedPricing.offer_active,
+    discount_percentage: normalizedPricing.discount_percentage,
+    currency: normalizedPricing.currency,
+    pricing_status: normalizedPricing.pricing_status,
+    pricing: {
+      price: normalizedPricing.price,
+      offer_price: normalizedPricing.offer_price,
+      selling_price: normalizedPricing.selling_price,
+      discount_percentage: normalizedPricing.discount_percentage,
+      offer_active: normalizedPricing.offer_active,
+      is_free: normalizedPricing.is_free,
+      currency: normalizedPricing.currency,
+      pricing_status: normalizedPricing.pricing_status,
+    },
+    is_featured: isFeatured,
+    is_new: isNew,
+    is_trending: isTrending,
+    badges: {
+      is_featured: isFeatured,
+      is_new: isNew,
+      is_trending: isTrending,
+    },
     total_views: Number(row.total_views || 0),
     enrollment_count: Number(row.enrollment_count || 0),
-    rating_avg: Number(row.rating_avg || 0),
-    rating_count: Number(row.rating_count || 0),
+    rating_avg: ratingAvg,
+    rating_count: ratingCount,
+    rating: {
+      average: ratingAvg,
+      count: ratingCount,
+    },
+    is_wishlisted: isWishlisted,
+    user_state: {
+      wishlisted: isWishlisted,
+    },
     published_at: row.published_at || null,
     tags,
     // Discovery scoring metadata (populated by service if applicable)
@@ -236,7 +275,7 @@ export async function getCourseByIdOrSlug(idOrSlug, connection = null) {
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
       co.course_level, co.language, co.mode, co.duration_hours,
-      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.currency,
+      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,
       co.published_at,
@@ -246,14 +285,30 @@ export async function getCourseByIdOrSlug(idOrSlug, connection = null) {
     JOIN subcategories sc ON sc.id = co.subcategory_id
     LEFT JOIN instructors ins ON ins.id = co.instructor_id
     LEFT JOIN course_tags ct ON ct.course_id = co.id
-    WHERE (co.id = ? OR co.slug = ?) AND co.status = 'published'
+    WHERE (co.id = ? OR co.slug = ?)
+      AND co.status = 'published' AND co.deleted_at IS NULL
+      AND c.status = 'active' AND c.deleted_at IS NULL
+      AND sc.status = 'active' AND sc.deleted_at IS NULL
     GROUP BY co.id
     LIMIT 1
   `;
 
   const [rows] = await pool.query(sql, [isNumeric ? Number(idOrSlug) : 0, String(idOrSlug).trim()]);
   if (!rows || rows.length === 0) return null;
-  return formatDiscoveryCourse(rows[0]);
+  const offersMap = await fetchActiveOffersByCourseIds([rows[0].id], pool);
+  return formatDiscoveryCourse(rows[0], offersMap.get(Number(rows[0].id)) || null);
+}
+
+/**
+ * Batch-formats discovery course rows with active promotional offers.
+ * @param {Array<object>} rows
+ * @param {object|null} connection
+ * @returns {Promise<Array<object>>}
+ */
+async function formatDiscoveryRows(rows = [], connection = null) {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const offersMap = await fetchActiveOffersByCourseIds(rows.map(r => r.id), connection);
+  return rows.map(row => formatDiscoveryCourse(row, offersMap.get(Number(row.id)) || null));
 }
 
 /**
@@ -271,7 +326,14 @@ export async function getCourseCandidatePool(options = {}, connection = null) {
     limit = 60,
   } = options;
 
-  const conditions = ["co.status = 'published'"];
+  const conditions = [
+    "co.status = 'published'",
+    'co.deleted_at IS NULL',
+    "c.status = 'active'",
+    'c.deleted_at IS NULL',
+    "sc.status = 'active'",
+    'sc.deleted_at IS NULL',
+  ];
   const params = [];
 
   if (Array.isArray(excludeIds) && excludeIds.length > 0) {
@@ -300,7 +362,7 @@ export async function getCourseCandidatePool(options = {}, connection = null) {
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
       co.course_level, co.language, co.mode, co.duration_hours,
-      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.currency,
+      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,
       co.published_at,
@@ -318,7 +380,7 @@ export async function getCourseCandidatePool(options = {}, connection = null) {
   params.push(Math.min(Math.max(Number(limit) || 60, 10), 100));
 
   const [rows] = await pool.query(sql, params);
-  return (rows || []).map(formatDiscoveryCourse);
+  return formatDiscoveryRows(rows, pool);
 }
 
 /**
@@ -333,7 +395,14 @@ export async function getPopularCourses(options = {}, connection = null) {
   const page = Math.max(Number(options.page) || 1, 1);
   const offset = (page - 1) * limit;
 
-  const conditions = ["co.status = 'published'"];
+  const conditions = [
+    "co.status = 'published'",
+    'co.deleted_at IS NULL',
+    "c.status = 'active'",
+    'c.deleted_at IS NULL',
+    "sc.status = 'active'",
+    'sc.deleted_at IS NULL',
+  ];
   const params = [];
 
   if (options.categoryId) {
@@ -343,7 +412,13 @@ export async function getPopularCourses(options = {}, connection = null) {
 
   const whereClause = conditions.join(' AND ');
 
-  const countSql = `SELECT COUNT(*) AS total FROM courses co WHERE ${whereClause}`;
+  const countSql = `
+    SELECT COUNT(*) AS total
+    FROM courses co
+    JOIN categories c ON c.id = co.category_id
+    JOIN subcategories sc ON sc.id = co.subcategory_id
+    WHERE ${whereClause}
+  `;
   const [countRows] = await pool.query(countSql, params);
   const total = Number(countRows[0]?.total || 0);
 
@@ -355,7 +430,7 @@ export async function getPopularCourses(options = {}, connection = null) {
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
       co.course_level, co.language, co.mode, co.duration_hours,
-      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.currency,
+      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,
       co.published_at,
@@ -373,7 +448,7 @@ export async function getPopularCourses(options = {}, connection = null) {
 
   const [rows] = await pool.query(courseSql, [...params, limit, offset]);
   return {
-    courses: (rows || []).map(formatDiscoveryCourse),
+    courses: await formatDiscoveryRows(rows, pool),
     total,
   };
 }
@@ -391,17 +466,31 @@ export async function getTrendingCourses(options = {}, connection = null) {
   const offset = (page - 1) * limit;
   const windowDays = Number(options.windowDays) || 7;
 
-  const conditions = ["co.status = 'published'"];
-  const params = [windowDays];
+  const conditions = [
+    "co.status = 'published'",
+    'co.deleted_at IS NULL',
+    "c.status = 'active'",
+    'c.deleted_at IS NULL',
+    "sc.status = 'active'",
+    'sc.deleted_at IS NULL',
+  ];
+  const countParams = [];
 
   if (options.categoryId) {
     conditions.push('co.category_id = ?');
+    countParams.push(Number(options.categoryId));
   }
 
   const whereClause = conditions.join(' AND ');
 
-  const countSql = `SELECT COUNT(*) AS total FROM courses co WHERE ${whereClause.replace('co.category_id = ?', `co.category_id = ${Number(options.categoryId)}`)}`;
-  const [countRows] = await pool.query(countSql);
+  const countSql = `
+    SELECT COUNT(*) AS total
+    FROM courses co
+    JOIN categories c ON c.id = co.category_id
+    JOIN subcategories sc ON sc.id = co.subcategory_id
+    WHERE ${whereClause}
+  `;
+  const [countRows] = await pool.query(countSql, countParams);
   const total = Number(countRows[0]?.total || 0);
 
   const queryParams = [windowDays];
@@ -418,7 +507,7 @@ export async function getTrendingCourses(options = {}, connection = null) {
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
       co.course_level, co.language, co.mode, co.duration_hours,
-      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.currency,
+      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,
       co.published_at,
@@ -447,7 +536,7 @@ export async function getTrendingCourses(options = {}, connection = null) {
 
   const [rows] = await pool.query(courseSql, queryParams);
   return {
-    courses: (rows || []).map(formatDiscoveryCourse),
+    courses: await formatDiscoveryRows(rows, pool),
     total,
   };
 }
@@ -464,7 +553,15 @@ export async function getBeginnerFriendlyCourses(options = {}, connection = null
   const page = Math.max(Number(options.page) || 1, 1);
   const offset = (page - 1) * limit;
 
-  const conditions = ["co.status = 'published'", "co.course_level = 'beginner'"];
+  const conditions = [
+    "co.status = 'published'",
+    'co.deleted_at IS NULL',
+    "c.status = 'active'",
+    'c.deleted_at IS NULL',
+    "sc.status = 'active'",
+    'sc.deleted_at IS NULL',
+    "co.course_level = 'beginner'",
+  ];
   const params = [];
 
   if (options.categoryId) {
@@ -474,7 +571,13 @@ export async function getBeginnerFriendlyCourses(options = {}, connection = null
 
   const whereClause = conditions.join(' AND ');
 
-  const countSql = `SELECT COUNT(*) AS total FROM courses co WHERE ${whereClause}`;
+  const countSql = `
+    SELECT COUNT(*) AS total
+    FROM courses co
+    JOIN categories c ON c.id = co.category_id
+    JOIN subcategories sc ON sc.id = co.subcategory_id
+    WHERE ${whereClause}
+  `;
   const [countRows] = await pool.query(countSql, params);
   const total = Number(countRows[0]?.total || 0);
 
@@ -486,7 +589,7 @@ export async function getBeginnerFriendlyCourses(options = {}, connection = null
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
       co.course_level, co.language, co.mode, co.duration_hours,
-      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.currency,
+      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,
       co.published_at,
@@ -504,7 +607,7 @@ export async function getBeginnerFriendlyCourses(options = {}, connection = null
 
   const [rows] = await pool.query(courseSql, [...params, limit, offset]);
   return {
-    courses: (rows || []).map(formatDiscoveryCourse),
+    courses: await formatDiscoveryRows(rows, pool),
     total,
   };
 }
@@ -521,7 +624,14 @@ export async function getRecentlyAddedCourses(options = {}, connection = null) {
   const page = Math.max(Number(options.page) || 1, 1);
   const offset = (page - 1) * limit;
 
-  const conditions = ["co.status = 'published'"];
+  const conditions = [
+    "co.status = 'published'",
+    'co.deleted_at IS NULL',
+    "c.status = 'active'",
+    'c.deleted_at IS NULL',
+    "sc.status = 'active'",
+    'sc.deleted_at IS NULL',
+  ];
   const params = [];
 
   if (options.categoryId) {
@@ -531,7 +641,13 @@ export async function getRecentlyAddedCourses(options = {}, connection = null) {
 
   const whereClause = conditions.join(' AND ');
 
-  const countSql = `SELECT COUNT(*) AS total FROM courses co WHERE ${whereClause}`;
+  const countSql = `
+    SELECT COUNT(*) AS total
+    FROM courses co
+    JOIN categories c ON c.id = co.category_id
+    JOIN subcategories sc ON sc.id = co.subcategory_id
+    WHERE ${whereClause}
+  `;
   const [countRows] = await pool.query(countSql, params);
   const total = Number(countRows[0]?.total || 0);
 
@@ -543,7 +659,7 @@ export async function getRecentlyAddedCourses(options = {}, connection = null) {
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
       co.course_level, co.language, co.mode, co.duration_hours,
-      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.currency,
+      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,
       co.published_at,
@@ -561,7 +677,7 @@ export async function getRecentlyAddedCourses(options = {}, connection = null) {
 
   const [rows] = await pool.query(courseSql, [...params, limit, offset]);
   return {
-    courses: (rows || []).map(formatDiscoveryCourse),
+    courses: await formatDiscoveryRows(rows, pool),
     total,
   };
 }
@@ -613,7 +729,7 @@ export async function getRelatedCourses(params = {}, connection = null) {
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
       co.course_level, co.language, co.mode, co.duration_hours,
-      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.currency,
+      co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,
       co.published_at,
@@ -624,7 +740,10 @@ export async function getRelatedCourses(params = {}, connection = null) {
     JOIN subcategories sc ON sc.id = co.subcategory_id
     LEFT JOIN instructors ins ON ins.id = co.instructor_id
     LEFT JOIN course_tags ct ON ct.course_id = co.id
-    WHERE co.id != ? AND co.status = 'published'
+    WHERE co.id != ?
+      AND co.status = 'published' AND co.deleted_at IS NULL
+      AND c.status = 'active' AND c.deleted_at IS NULL
+      AND sc.status = 'active' AND sc.deleted_at IS NULL
       AND (co.subcategory_id = ? OR co.category_id = ?)
     GROUP BY co.id
     ORDER BY relation_score DESC, co.rating_avg DESC, co.enrollment_count DESC, co.id DESC
@@ -642,9 +761,9 @@ export async function getRelatedCourses(params = {}, connection = null) {
   ];
 
   const [rows] = await pool.query(sql, execParams);
-  return (rows || []).map(row => {
-    const formatted = formatDiscoveryCourse(row);
-    // Provide a human-readable relation reason
+  const formattedCourses = await formatDiscoveryRows(rows, pool);
+  return formattedCourses.map((formatted, index) => {
+    const row = rows[index];
     if (subcategoryId && row.subcategory_id === Number(subcategoryId)) {
       formatted.recommendation_reason = `Similar topic in ${row.subcategory_name || 'same topic'}`;
       formatted.explanation_type = 'same_subcategory';

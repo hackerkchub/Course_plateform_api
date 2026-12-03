@@ -37,7 +37,10 @@ export async function getPersonalizedRecommendations(req, res, next) {
  */
 export async function getPopularCourses(req, res, next) {
   try {
-    const result = await discoveryService.getPopularCourses(req.query);
+    const result = await discoveryService.getPopularCourses({
+      ...req.query,
+      userId: req.user?.id || null,
+    });
     return sendPaginated(res, result.courses, result.page, result.limit, result.total, 200);
   } catch (error) {
     next(error);
@@ -51,7 +54,10 @@ export async function getPopularCourses(req, res, next) {
  */
 export async function getTrendingCourses(req, res, next) {
   try {
-    const result = await discoveryService.getTrendingCourses(req.query);
+    const result = await discoveryService.getTrendingCourses({
+      ...req.query,
+      userId: req.user?.id || null,
+    });
     return sendPaginated(res, result.courses, result.page, result.limit, result.total, 200);
   } catch (error) {
     next(error);
@@ -66,7 +72,10 @@ export async function getTrendingCourses(req, res, next) {
 export async function getRelatedCourses(req, res, next) {
   try {
     const idOrSlug = req.params.idOrSlug || req.params.slug;
-    const result = await discoveryService.getRelatedCourses(idOrSlug, req.query);
+    const result = await discoveryService.getRelatedCourses(idOrSlug, {
+      ...req.query,
+      userId: req.user?.id || null,
+    });
     return sendSuccess(res, 'Related courses retrieved successfully', result, 200);
   } catch (error) {
     next(error);

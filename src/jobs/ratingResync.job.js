@@ -15,12 +15,15 @@ export async function runRatingResyncJob() {
     const [ratingStats] = await connection.query(
       `SELECT 
          c.id AS course_id,
-         COALESCE(ROUND(AVG(cr.rating), 2), 0.00) AS calc_avg,
-         COUNT(cr.id) AS calc_count
+         COALESCE(ROUND(AVG(CASE WHEN u.id IS NOT NULL THEN cr.rating END), 2), 0.00) AS calc_avg,
+         COUNT(u.id) AS calc_count
        FROM courses c
        LEFT JOIN course_reviews cr 
          ON cr.course_id = c.id 
         AND cr.moderation_status = 'approved'
+       LEFT JOIN users u
+         ON u.id = cr.user_id
+        AND u.deleted_at IS NULL
        WHERE c.deleted_at IS NULL
        GROUP BY c.id`
     );

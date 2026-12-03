@@ -1,4 +1,34 @@
 import { z } from 'zod';
+import { normalizeToMysqlDatetime } from '../../utils/dateUtils.js';
+
+const mysqlDatetimeSchema = (fieldLabel) =>
+  z.string({ required_error: `${fieldLabel} is required` })
+    .transform((val, ctx) => {
+      const normalized = normalizeToMysqlDatetime(val);
+      if (!normalized) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${fieldLabel} must be a valid ISO-8601 or MySQL datetime string`,
+        });
+        return z.NEVER;
+      }
+      return normalized;
+    });
+
+const optionalMysqlDatetimeSchema = (fieldLabel) =>
+  z.string()
+    .transform((val, ctx) => {
+      const normalized = normalizeToMysqlDatetime(val);
+      if (!normalized) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${fieldLabel} must be a valid ISO-8601 or MySQL datetime string`,
+        });
+        return z.NEVER;
+      }
+      return normalized;
+    })
+    .optional();
 
 export const updateSeoSchema = z.object({
   seo_title: z.string({ required_error: 'seo_title is required' })
@@ -78,8 +108,8 @@ export const createOfferSchema = z.object({
   discount_value: z.number({ required_error: 'discount_value is required' })
     .positive('discount_value must be greater than 0'),
   coupon_code: z.string().trim().max(50).nullable().optional(),
-  starts_at: z.string({ required_error: 'starts_at is required' }),
-  ends_at: z.string({ required_error: 'ends_at is required' }),
+  starts_at: mysqlDatetimeSchema('starts_at'),
+  ends_at: mysqlDatetimeSchema('ends_at'),
   usage_limit: z.number().int().positive().nullable().optional(),
   per_user_limit: z.number().int().positive().optional().default(1),
   is_active: z.boolean().optional().default(true),
@@ -92,7 +122,7 @@ export const createOfferSchema = z.object({
   message: 'For percentage discount, discount_value must be between 1 and 100',
   path: ['discount_value'],
 }).refine(data => {
-  return new Date(data.ends_at) > new Date(data.starts_at);
+  return data.ends_at > data.starts_at;
 }, {
   message: 'ends_at must be strictly after starts_at',
   path: ['ends_at'],
@@ -103,8 +133,8 @@ export const updateOfferSchema = z.object({
   discount_type: z.enum(['percentage', 'fixed']).optional(),
   discount_value: z.number().positive().optional(),
   coupon_code: z.string().trim().max(50).nullable().optional(),
-  starts_at: z.string().optional(),
-  ends_at: z.string().optional(),
+  starts_at: optionalMysqlDatetimeSchema('starts_at'),
+  ends_at: optionalMysqlDatetimeSchema('ends_at'),
   usage_limit: z.number().int().positive().nullable().optional(),
   per_user_limit: z.number().int().positive().optional(),
   is_active: z.boolean().optional(),
@@ -118,7 +148,7 @@ export const updateOfferSchema = z.object({
   path: ['discount_value'],
 }).refine(data => {
   if (data.starts_at && data.ends_at) {
-    return new Date(data.ends_at) > new Date(data.starts_at);
+    return data.ends_at > data.starts_at;
   }
   return true;
 }, {

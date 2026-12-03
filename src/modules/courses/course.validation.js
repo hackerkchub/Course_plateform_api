@@ -57,6 +57,12 @@ export const createCourseSchema = z.object({
   tools_covered: z.array(z.string()).optional(),
   prerequisites: z.array(z.string()).optional(),
 }).refine(data => {
+  if (data.is_free) return true;
+  return Number.isFinite(Number(data.price)) && Number(data.price) > 0;
+}, {
+  message: 'Paid courses must have a valid positive price',
+  path: ['price'],
+}).refine(data => {
   if (data.offer_price !== undefined && data.offer_price !== null && data.price !== undefined) {
     return Number(data.offer_price) <= Number(data.price);
   }
@@ -107,6 +113,12 @@ export const updateCourseSchema = z.object({
   what_you_will_learn: z.array(z.string()).optional(),
   tools_covered: z.array(z.string()).optional(),
   prerequisites: z.array(z.string()).optional(),
+}).refine(data => {
+  if (data.is_free || data.price === undefined) return true;
+  return Number.isFinite(Number(data.price)) && Number(data.price) > 0;
+}, {
+  message: 'Paid courses must have a valid positive price',
+  path: ['price'],
 }).refine(data => {
   if (data.offer_price !== undefined && data.offer_price !== null && data.price !== undefined) {
     return Number(data.offer_price) <= Number(data.price);

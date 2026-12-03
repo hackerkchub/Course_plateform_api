@@ -1,6 +1,7 @@
 import { getPool } from '../../config/db.js';
 import { recordAuditLog } from '../../utils/auditLogger.js';
 import { emitNotificationEvent } from '../notifications/notification.events.js';
+import { getLatestCounsellorForStudentCourse } from '../notifications/notification.repository.js';
 import {
   findCourseForEnrollment,
   findBatchForEnrollment,
@@ -54,18 +55,19 @@ export async function selfEnrollStudent(courseId, { batch_id = null } = {}, user
   }
 
   // 5. If batch selected, validate batch eligibility and seats
+  let selectedBatch = null;
   if (batch_id) {
-    const batch = await findBatchForEnrollment(batch_id, courseId);
-    if (!batch) {
+    selectedBatch = await findBatchForEnrollment(batch_id, courseId);
+    if (!selectedBatch) {
       throw new EnrollmentServiceError('Selected batch does not belong to this course', 400);
     }
-    if (batch.status !== 'open') {
-      throw new EnrollmentServiceError(`Cannot enroll into ${batch.status} batch`, 400);
+    if (selectedBatch.status !== 'open') {
+      throw new EnrollmentServiceError(`Cannot enroll into ${selectedBatch.status} batch`, 400);
     }
-    if (batch.enrollment_deadline && now > new Date(batch.enrollment_deadline)) {
+    if (selectedBatch.enrollment_deadline && now > new Date(selectedBatch.enrollment_deadline)) {
       throw new EnrollmentServiceError('Batch enrollment deadline has passed', 400);
     }
-    if (Number(batch.seats_available) <= 0) {
+    if (Number(selectedBatch.seats_available) <= 0) {
       throw new EnrollmentServiceError('Selected batch is fully booked (0 seats available)', 409);
     }
   }
@@ -126,6 +128,8 @@ export async function selfEnrollStudent(courseId, { batch_id = null } = {}, user
     ip_address: ip,
   });
 
+  const assignedCounsellorId = await getLatestCounsellorForStudentCourse(user.id, course.id).catch(() => null);
+
   emitNotificationEvent('course_booking_created', {
     booking_id: enrollmentId,
     course_id: course.id,
@@ -134,7 +138,8 @@ export async function selfEnrollStudent(courseId, { batch_id = null } = {}, user
     email: user.email,
     phone: user.phone,
     course_name: course.course_name,
-    batch_name: batch_id ? `Batch #${batch_id}` : null,
+    batch_name: selectedBatch?.batch_name || (batch_id ? `Batch #${batch_id}` : null),
+    assigned_to: assignedCounsellorId,
   }).catch(err => console.error('[Notification Event Error] course_booking_created:', err.message));
 
   return {
@@ -207,15 +212,18 @@ export async function getAdminEnrollments(filters, pagination) {
 export async function createAdminEnrollment(data, user, ip) {
   const pool = getPool();
 
-  // 1. Verify target user exists and is not deleted
+  // 1. Verify target user exists, is active, and is not deleted
   const [userRows] = await pool.query(
-    'SELECT id, name, email, phone, status FROM users WHERE id = ? AND deleted_at IS NULL',
+    'SELECT id, name, email, phone, role, status FROM users WHERE id = ? AND deleted_at IS NULL',
     [data.user_id]
   );
   if (userRows.length === 0) {
     throw new EnrollmentServiceError('User not found', 404);
   }
   const studentUser = userRows[0];
+  if (studentUser.status !== 'active') {
+    throw new EnrollmentServiceError('Cannot enroll an inactive or blocked student account', 400);
+  }
 
   // 2. Verify course exists and not deleted
   const course = await findCourseForEnrollment(data.course_id);
@@ -230,15 +238,16 @@ export async function createAdminEnrollment(data, user, ip) {
   }
 
   // 4. Batch verification if provided
+  let selectedBatch = null;
   if (data.batch_id) {
-    const batch = await findBatchForEnrollment(data.batch_id, data.course_id);
-    if (!batch) {
+    selectedBatch = await findBatchForEnrollment(data.batch_id, data.course_id);
+    if (!selectedBatch) {
       throw new EnrollmentServiceError('Selected batch does not belong to this course', 400);
     }
-    if (batch.status !== 'open') {
-      throw new EnrollmentServiceError(`Cannot enroll into ${batch.status} batch`, 400);
+    if (selectedBatch.status !== 'open') {
+      throw new EnrollmentServiceError(`Cannot enroll into ${selectedBatch.status} batch`, 400);
     }
-    if (Number(batch.seats_available) <= 0) {
+    if (Number(selectedBatch.seats_available) <= 0) {
       throw new EnrollmentServiceError('Selected batch is fully booked (0 seats available)', 409);
     }
   }
@@ -278,7 +287,9 @@ export async function createAdminEnrollment(data, user, ip) {
     ip_address: ip,
   });
 
-  // Emit notification using authoritative student details resolved from database
+  // Emit notification using authoritative student details and optional counsellor routing
+  const assignedCounsellorId = await getLatestCounsellorForStudentCourse(data.user_id, data.course_id).catch(() => null);
+
   await emitNotificationEvent('course_booking_created', {
     booking_id: enrollmentId,
     course_id: data.course_id,
@@ -287,7 +298,8 @@ export async function createAdminEnrollment(data, user, ip) {
     email: studentUser.email || null,
     phone: studentUser.phone || null,
     course_name: course.course_name,
-    batch_name: data.batch_id ? `Batch #${data.batch_id}` : null,
+    batch_name: selectedBatch?.batch_name || (data.batch_id ? `Batch #${data.batch_id}` : null),
+    assigned_to: assignedCounsellorId,
   }).catch(err => console.error('[Notification Event Error] course_booking_created (admin):', err.message));
 
   return findEnrollmentById(enrollmentId);
@@ -322,24 +334,40 @@ export async function updateAdminEnrollment(id, updates, user, ip) {
     ip_address: ip,
   });
 
-  const isCancelled = updates.enrollment_status === 'cancelled' || updates.status === 'cancelled';
-  const wasCancelled = current.enrollment_status === 'cancelled';
-  if (isCancelled && !wasCancelled) {
-    // Resolve authoritative student details from database for notification delivery
+  const nextStatus = updated?.enrollment_status || updates.enrollment_status || updates.status;
+  const statusChanged = Boolean(nextStatus && nextStatus !== current.enrollment_status);
+  const isCancelled = nextStatus === 'cancelled' && current.enrollment_status !== 'cancelled';
+
+  if (statusChanged) {
     const pool = getPool();
     const [userRows] = await pool.query('SELECT id, name, email, phone FROM users WHERE id = ?', [current.user_id]);
     const studentUser = userRows[0] || {};
+    const assignedCounsellorId = await getLatestCounsellorForStudentCourse(current.user_id, current.course_id).catch(() => null);
 
-    await emitNotificationEvent('course_booking_cancelled', {
+    const commonPayload = {
       booking_id: id,
       course_id: current.course_id,
       user_id: current.user_id,
       student_name: studentUser.name || current.user_name || 'Learner',
       email: studentUser.email || current.user_email || null,
-      phone: studentUser.phone || null,
+      phone: studentUser.phone || current.user_phone || null,
       course_name: current.course_name,
-      reason: updates.notes || 'Cancelled by administrator',
-    }).catch(err => console.error('[Notification Event Error] course_booking_cancelled:', err.message));
+      batch_name: updated?.batch_name || current.batch_name || null,
+      assigned_to: assignedCounsellorId,
+      old_status: current.enrollment_status,
+      new_status: nextStatus,
+      reason: updates.notes || null,
+    };
+
+    if (isCancelled) {
+      await emitNotificationEvent('course_booking_cancelled', {
+        ...commonPayload,
+        reason: updates.notes || 'Cancelled by administrator',
+      }).catch(err => console.error('[Notification Event Error] course_booking_cancelled:', err.message));
+    } else {
+      await emitNotificationEvent('enrollment_status_changed', commonPayload)
+        .catch(err => console.error('[Notification Event Error] enrollment_status_changed:', err.message));
+    }
   }
 
   return updated;

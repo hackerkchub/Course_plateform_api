@@ -228,11 +228,12 @@ export async function submitDemoRequest(courseId, data, user, ip) {
     });
 
     const isLiveBooking = data.preferred_demo_type === 'live' && Boolean(data.preferred_date);
-    const resolvedUserId = (user && user.email === data.email) ? user.id : null;
+    const resolvedUserId = user?.email ? (user.email === data.email ? user.id : null) : (user?.id || null);
 
     if (isLiveBooking) {
       await emitNotificationEvent('demo_booking_created', {
         demo_id: result.id,
+        reference_no: referenceNo,
         course_id: Number(courseId),
         user_id: resolvedUserId,
         student_name: data.student_name,
@@ -241,11 +242,15 @@ export async function submitDemoRequest(courseId, data, user, ip) {
         demo_date: data.preferred_date || data.demo_date,
         demo_time: data.preferred_time || data.demo_time || 'TBD',
         course_name: course.course_name,
+        assigned_to: result.assigned_to || null,
+        submitted_at: new Date().toISOString(),
       }).catch(err => console.error('[Notification Event Error] demo_booking_created:', err.message));
     } else {
       await emitNotificationEvent('course_inquiry_received', {
         inquiry_id: result.id,
         event_id: result.id,
+        demo_id: result.id,
+        reference_no: referenceNo,
         course_id: Number(courseId),
         user_id: resolvedUserId,
         name: data.student_name,
@@ -255,6 +260,8 @@ export async function submitDemoRequest(courseId, data, user, ip) {
         phone: data.phone,
         student_phone: data.phone,
         course_name: course.course_name,
+        assigned_to: result.assigned_to || null,
+        submitted_at: new Date().toISOString(),
         message: data.message || 'Course inquiry / recorded demo interest',
       }).catch(err => console.error('[Notification Event Error] course_inquiry_received:', err.message));
     }
@@ -499,9 +506,24 @@ export async function updateAdminDemoRequest(requestId, data, user, ip, options 
     const hasNewSchedule = newScheduleTime !== null;
     const scheduleChanged = hasNewSchedule && (!hadPreviousSchedule || newScheduleTime !== prevScheduleTime);
 
-    if (isCancelled) {
-      emitNotificationEvent('demo_booking_cancelled', {
+    if (assignmentChanged && updated.assigned_to) {
+      await emitNotificationEvent('demo_request_assigned', {
         demo_id: requestId,
+        reference_no: current.reference_no,
+        course_id: current.course_id,
+        user_id: current.user_id,
+        student_name: current.student_name,
+        student_email: current.student_email || current.email,
+        student_phone: current.student_phone || current.phone,
+        course_name: current.course_name,
+        assigned_to: updated.assigned_to,
+      }).catch(err => console.error('[Notification Event Error] demo_request_assigned:', err.message));
+    }
+
+    if (isCancelled) {
+      await emitNotificationEvent('demo_booking_cancelled', {
+        demo_id: requestId,
+        reference_no: current.reference_no,
         course_id: current.course_id,
         user_id: current.user_id,
         student_name: current.student_name,
@@ -512,8 +534,9 @@ export async function updateAdminDemoRequest(requestId, data, user, ip, options 
         reason: data.admin_notes || 'Cancelled by administrator',
       }).catch(err => console.error('[Notification Event Error] demo_booking_cancelled:', err.message));
     } else if (isCompleted) {
-      emitNotificationEvent('demo_completed', {
+      await emitNotificationEvent('demo_completed', {
         demo_id: requestId,
+        reference_no: current.reference_no,
         course_id: current.course_id,
         user_id: current.user_id,
         student_name: current.student_name,
@@ -525,8 +548,9 @@ export async function updateAdminDemoRequest(requestId, data, user, ip, options 
     } else if (scheduleChanged) {
       if (!hadPreviousSchedule) {
         // Initial scheduling: scheduled_at was previously null and is now assigned
-        emitNotificationEvent('demo_scheduled', {
+        await emitNotificationEvent('demo_scheduled', {
           demo_id: requestId,
+          reference_no: current.reference_no,
           course_id: current.course_id,
           user_id: current.user_id,
           student_name: current.student_name,
@@ -540,8 +564,9 @@ export async function updateAdminDemoRequest(requestId, data, user, ip, options 
         }).catch(err => console.error('[Notification Event Error] demo_scheduled:', err.message));
       } else {
         // Rescheduling: scheduled_at already existed and has changed to a new slot
-        emitNotificationEvent('demo_booking_rescheduled', {
+        await emitNotificationEvent('demo_booking_rescheduled', {
           demo_id: requestId,
+          reference_no: current.reference_no,
           course_id: current.course_id,
           user_id: current.user_id,
           student_name: current.student_name,
@@ -554,6 +579,20 @@ export async function updateAdminDemoRequest(requestId, data, user, ip, options 
           assigned_to: updated.assigned_to,
         }).catch(err => console.error('[Notification Event Error] demo_booking_rescheduled:', err.message));
       }
+    } else if (statusChanged) {
+      await emitNotificationEvent('demo_status_changed', {
+        demo_id: requestId,
+        reference_no: current.reference_no,
+        course_id: current.course_id,
+        user_id: current.user_id,
+        student_name: current.student_name,
+        student_email: current.student_email || current.email,
+        student_phone: current.student_phone || current.phone,
+        course_name: current.course_name,
+        old_status: current.status,
+        new_status: updated.status,
+        assigned_to: updated.assigned_to,
+      }).catch(err => console.error('[Notification Event Error] demo_status_changed:', err.message));
     }
 
     return updated;
@@ -722,6 +761,18 @@ export async function convertAdminDemoRequest(requestId, { batch_id = null, acce
     new_value: { converted_to_enrollment: true, enrollment_id: enrollmentId },
     ip_address: ip,
   });
+
+  emitNotificationEvent('course_booking_created', {
+    booking_id: enrollmentId,
+    course_id: current.course_id,
+    user_id: current.user_id,
+    student_name: current.student_name,
+    email: current.student_email || current.email || null,
+    phone: current.student_phone || current.phone || null,
+    course_name: current.course_name,
+    batch_name: batch_id ? `Batch #${batch_id}` : null,
+    assigned_to: current.assigned_to || null,
+  }).catch(err => console.error('[Notification Event Error] course_booking_created (demo_convert):', err.message));
 
   return { enrollment_id: enrollmentId };
 }

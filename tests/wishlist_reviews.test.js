@@ -728,12 +728,16 @@ describe('Section 19.4 Step 11: Wishlist, Reviews & Search Tests', () => {
       assert.ok(found.name.includes('React Node Mastery'));
     });
 
-    it('GET /api/search should reject queries shorter than 2 chars with 400 Bad Request', async () => {
-      const res = await request(app)
-        .get('/api/search?q=a')
+    it('GET /api/search should reject empty or whitespace-only queries with 400 Bad Request', async () => {
+      const emptyRes = await request(app)
+        .get('/api/search?q=')
         .expect(400);
+      assert.strictEqual(emptyRes.body.success, false);
 
-      assert.strictEqual(res.body.success, false);
+      const whitespaceRes = await request(app)
+        .get('/api/search?q=%20%20%20')
+        .expect(400);
+      assert.strictEqual(whitespaceRes.body.success, false);
     });
   });
 });

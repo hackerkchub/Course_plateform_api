@@ -297,12 +297,13 @@ describe('Phase 8: Demo Classes & Free Trials Automated Tests', () => {
     });
 
     it('POST /api/courses/:id/demo-requests should successfully create demo request with reference_no', async () => {
+      const studentEmail = `p8_student_${timestamp}@example.com`;
       const res = await request(app)
         .post(`/api/courses/${testCourseId}/demo-requests`)
         .set('Cookie', userCookie)
         .send({
           student_name: 'Rahul Verma',
-          email: 'p8_student@example.com',
+          email: studentEmail,
           phone: '9876543210',
           city: 'Indore',
           current_qualification: 'Graduate',
@@ -328,10 +329,14 @@ describe('Phase 8: Demo Classes & Free Trials Automated Tests', () => {
       const [courseRows] = await pool.query('SELECT demo_request_count FROM courses WHERE id = ?', [testCourseId]);
       assert.strictEqual(Number(courseRows[0].demo_request_count), 1);
 
-      // Verify notification queued
-      const [notifRows] = await pool.query("SELECT * FROM notifications WHERE type = 'demo_request_received' ORDER BY id DESC LIMIT 1");
-      assert.strictEqual(notifRows.length, 1);
+      // Verify notification queued for this exact demo request & matching student user
+      const [notifRows] = await pool.query(
+        "SELECT * FROM notifications WHERE event_type = 'demo_booking_created' AND event_id = ? AND recipient = ? ORDER BY id DESC",
+        [String(testDemoRequestId), studentEmail]
+      );
+      assert.ok(notifRows.length >= 1, 'Expected at least one queued notification for newly created demo request');
       assert.strictEqual(notifRows[0].status, 'queued');
+      assert.strictEqual(Number(notifRows[0].user_id), studentUserId);
     });
 
     it('POST /api/courses/:id/demo-requests should reject duplicate active demo request with 409', async () => {
@@ -841,9 +846,11 @@ describe('Phase 8: Demo Classes & Free Trials Automated Tests', () => {
 
       const slotDate = '2026-12-05';
       const slotTime = '10:00';
+      const octet = (timestamp % 200) + 20;
 
       const p1 = request(app)
         .post(`/api/courses/${testCourseId}/demo-requests`)
+        .set('X-Forwarded-For', `10.99.${octet}.1`)
         .set('Cookie', student3Cookie)
         .send({
           student_name: 'Student 3',
@@ -857,6 +864,7 @@ describe('Phase 8: Demo Classes & Free Trials Automated Tests', () => {
 
       const p2 = request(app)
         .post(`/api/courses/${testCourseId}/demo-requests`)
+        .set('X-Forwarded-For', `10.99.${octet}.2`)
         .set('Cookie', student4Cookie)
         .send({
           student_name: 'Student 4',
@@ -884,8 +892,10 @@ describe('Phase 8: Demo Classes & Free Trials Automated Tests', () => {
     });
 
     it('Concurrency: Simultaneous duplicate submissions from same user should allow exactly one and return 409 for duplicate', async () => {
+      const octet = (timestamp % 200) + 20;
       const p1 = request(app)
         .post(`/api/courses/${testCourseId}/demo-requests`)
+        .set('X-Forwarded-For', `10.99.${octet}.3`)
         .set('Cookie', student3Cookie)
         .send({
           student_name: 'Student 3 Repeat',
@@ -897,6 +907,7 @@ describe('Phase 8: Demo Classes & Free Trials Automated Tests', () => {
 
       const p2 = request(app)
         .post(`/api/courses/${testCourseId}/demo-requests`)
+        .set('X-Forwarded-For', `10.99.${octet}.4`)
         .set('Cookie', student3Cookie)
         .send({
           student_name: 'Student 3 Repeat',

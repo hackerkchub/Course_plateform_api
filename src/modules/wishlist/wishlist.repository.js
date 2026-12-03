@@ -1,4 +1,5 @@
 import { getPool } from '../../config/db.js';
+import { normalizeCoursePricing, fetchActiveOffersByCourseIds } from '../courses/course.pricing.js';
 
 /**
  * Verify course exists and is published
@@ -136,8 +137,8 @@ export async function findUserWishlist(userId, { page = 1, limit = 12 }) {
   const [rows] = await pool.query(
     `SELECT 
        co.id, co.course_name, co.slug, co.thumbnail_url, co.price, co.offer_price,
-       co.is_free, co.course_level, co.mode, co.duration_hours, co.rating_avg, co.rating_count,
-       c.slug AS category_slug, sc.slug AS subcategory_slug,
+       co.is_free, co.currency, co.course_level, co.mode, co.duration_hours, co.rating_avg, co.rating_count,
+       c.name AS category_name, c.slug AS category_slug, sc.name AS subcategory_name, sc.slug AS subcategory_slug,
        i.id AS instructor_id, i.name AS instructor_name, i.photo_url AS instructor_photo,
        w.created_at AS wishlisted_at
      FROM wishlists w
@@ -151,29 +152,59 @@ export async function findUserWishlist(userId, { page = 1, limit = 12 }) {
     [userId, limit, offset]
   );
 
+  const activeOffersMap = await fetchActiveOffersByCourseIds(rows.map(r => r.id), pool);
+
   return {
-    courses: rows.map(r => ({
-      id: Number(r.id),
-      course_name: r.course_name,
-      slug: r.slug,
-      url: `/courses/${r.category_slug}/${r.subcategory_slug}/${r.slug}`,
-      thumbnail_url: r.thumbnail_url,
-      price: Number(r.price),
-      offer_price: r.offer_price != null ? Number(r.offer_price) : null,
-      is_free: Boolean(r.is_free),
-      course_level: r.course_level,
-      mode: r.mode,
-      duration_hours: Number(r.duration_hours || 0),
-      rating_avg: Number(r.rating_avg || 0),
-      rating_count: Number(r.rating_count || 0),
-      wishlisted: true,
-      wishlisted_at: r.wishlisted_at,
-      instructor: r.instructor_id ? {
-        id: Number(r.instructor_id),
-        name: r.instructor_name,
-        photo_url: r.instructor_photo,
-      } : null,
-    })),
+    courses: rows.map(r => {
+      const normalizedPricing = normalizeCoursePricing({
+        price: r.price,
+        offer_price: r.offer_price,
+        is_free: r.is_free,
+        currency: r.currency,
+        activeOffer: activeOffersMap.get(Number(r.id)) || null,
+        courseId: r.id,
+      });
+
+      return {
+        id: Number(r.id),
+        course_name: r.course_name,
+        slug: r.slug,
+        url: `/courses/${r.category_slug}/${r.subcategory_slug}/${r.slug}`,
+        thumbnail_url: r.thumbnail_url,
+        category_name: r.category_name || null,
+        category_slug: r.category_slug || null,
+        price: normalizedPricing.price,
+        offer_price: normalizedPricing.offer_price,
+        is_free: normalizedPricing.is_free,
+        has_offer: normalizedPricing.offer_active,
+        discount_percentage: normalizedPricing.discount_percentage,
+        currency: normalizedPricing.currency,
+        pricing_status: normalizedPricing.pricing_status,
+        pricing: {
+          price: normalizedPricing.price,
+          offer_price: normalizedPricing.offer_price,
+          selling_price: normalizedPricing.selling_price,
+          discount_percentage: normalizedPricing.discount_percentage,
+          offer_active: normalizedPricing.offer_active,
+          is_free: normalizedPricing.is_free,
+          currency: normalizedPricing.currency,
+          pricing_status: normalizedPricing.pricing_status,
+        },
+        course_level: r.course_level,
+        mode: r.mode,
+        duration_hours: Number(r.duration_hours || 0),
+        rating_avg: Number(r.rating_avg || 0),
+        rating_count: Number(r.rating_count || 0),
+        is_wishlisted: true,
+        wishlisted: true,
+        wishlisted_at: r.wishlisted_at,
+        instructor: r.instructor_id ? {
+          id: Number(r.instructor_id),
+          name: r.instructor_name,
+          photo_url: r.instructor_photo,
+        } : null,
+      };
+    }),
     total,
     page,
     limit,

@@ -1,5 +1,6 @@
-import { describe, it, beforeEach, afterEach } from 'node:test';
+import { describe, it, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { setMockPool, closePool } from '../src/config/db.js';
 import {
   courseIdParamSchema,
   paginationQuerySchema,
@@ -494,13 +495,30 @@ describe('Phase 10: Student Performance Analytics & Learning Insights Test Suite
     },
   };
 
+  const noopMockPool = {
+    query: async () => [[]],
+    getConnection: async () => ({
+      query: async () => [[]],
+      beginTransaction: async () => {},
+      commit: async () => {},
+      rollback: async () => {},
+      release: () => {},
+    }),
+  };
+
   beforeEach(() => {
     resetMockState();
+    setMockPool(noopMockPool);
     _setActiveRepo(mockRepo);
   });
 
   afterEach(() => {
     _resetRepo();
+  });
+
+  after(async () => {
+    setMockPool(null);
+    await closePool();
   });
 
   // -------------------------------------------------------------------------

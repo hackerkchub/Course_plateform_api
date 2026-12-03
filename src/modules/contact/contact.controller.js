@@ -27,9 +27,21 @@ export async function listContacts(req, res, next) {
   }
 }
 
+export async function listStaff(req, res, next) {
+  try {
+    const staff = await service.listEligibleStaff();
+    res.json({ success: true, data: staff });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function getContactById(req, res, next) {
   try {
     const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, message: 'Invalid contact inquiry ID' });
+    }
     const data = await service.getContactById(id);
     res.json({ success: true, data });
   } catch (error) {
@@ -62,6 +74,7 @@ export async function assignContact(req, res, next) {
 export default {
   submitContact,
   listContacts,
+  listStaff,
   getContactById,
   updateContactStatus,
   assignContact,

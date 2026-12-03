@@ -1,7 +1,9 @@
 import { verifyGoogleToken } from '../../config/google.js';
 import { env } from '../../config/env.js';
 import logger from '../../config/logger.js';
+import { emitNotificationEvent } from '../notifications/notification.events.js';
 import { AppError } from '../../middleware/errorHandler.js';
+import { loadAdminPermissionsForAuthUser } from '../administrators/administrator.repository.js';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -36,6 +38,7 @@ export function formatUserResponse(user) {
     phone: user.phone,
     phone_verified: Boolean(user.phone_verified),
     role: user.role,
+    ...(user.permissions !== undefined ? { permissions: user.permissions } : {}),
   };
 }
 
@@ -52,6 +55,7 @@ export function formatUserProfile(user) {
     phone_verified: Boolean(user.phone_verified),
     role: user.role,
     status: user.status,
+    ...(user.permissions !== undefined ? { permissions: user.permissions } : {}),
     created_at: user.created_at,
   };
 }
@@ -132,6 +136,22 @@ export async function loginWithGoogle(idToken, clientInfo = {}) {
         email: user.email,
         role: user.role,
       });
+
+      if (initialRole === 'user') {
+        emitNotificationEvent('student_registered', {
+          event_id: user.id,
+          user_id: user.id,
+          student_name: user.name,
+          name: user.name,
+          email: user.email,
+          student_email: user.email,
+          phone: user.phone || null,
+          student_phone: user.phone || null,
+          submitted_at: user.created_at || new Date().toISOString(),
+        }).catch((err) => {
+          logger.warn({ msg: 'Failed to emit student_registered notification', error: err.message });
+        });
+      }
     }
   }
 
@@ -151,8 +171,10 @@ export async function loginWithGoogle(idToken, clientInfo = {}) {
     expires_at: expiresAt,
   });
 
+  const permissions = await loadAdminPermissionsForAuthUser(user);
+
   return {
-    user: formatUserResponse(user),
+    user: formatUserResponse({ ...user, permissions }),
     accessToken,
     refreshToken,
   };
@@ -260,7 +282,8 @@ export async function getCurrentUser(userId) {
     throw new AppError('Your account has been blocked', 403);
   }
 
-  return formatUserProfile(user);
+  const permissions = await loadAdminPermissionsForAuthUser(user);
+  return formatUserProfile({ ...user, permissions });
 }
 
 /**

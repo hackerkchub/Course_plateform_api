@@ -1,5 +1,6 @@
-import { describe, it } from 'node:test';
+import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert';
+import { setMockPool, closePool } from '../src/config/db.js';
 import { updateAdminDemoRequest } from '../src/modules/demo/demo.service.js';
 
 function createMockConnection(overrides = {}) {
@@ -31,6 +32,18 @@ function createMockConnection(overrides = {}) {
 }
 
 describe('Phase 2.2: Transactional Audit Logging Tests', () => {
+  before(() => {
+    setMockPool({
+      query: async () => [[]],
+      getConnection: async () => createMockConnection(),
+    });
+  });
+
+  after(async () => {
+    setMockPool(null);
+    await closePool();
+  });
+
   // Scenario 1: Successful assignment-only update commits
   it('1. Successful assignment-only update commits', async () => {
     const mockConn = createMockConnection();

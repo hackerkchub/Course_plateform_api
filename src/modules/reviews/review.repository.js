@@ -48,12 +48,21 @@ export async function findReviewById(id) {
  */
 export async function insertReview({ userId, courseId, rating, title = null, text = null, isVerifiedEnrollment = true }) {
   const pool = getPool();
-  const [result] = await pool.query(
-    `INSERT INTO course_reviews (user_id, course_id, rating, title, text, moderation_status, is_verified_enrollment, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW(), NOW())`,
-    [userId, courseId, rating, title, text, isVerifiedEnrollment]
-  );
-  return result.insertId;
+  try {
+    const [result] = await pool.query(
+      `INSERT INTO course_reviews (user_id, course_id, rating, title, text, moderation_status, is_verified_enrollment, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'pending', ?, NOW(), NOW())`,
+      [userId, courseId, rating, title, text, isVerifiedEnrollment]
+    );
+    return result.insertId;
+  } catch (error) {
+    if (error?.code === 'ER_DUP_ENTRY' || error?.errno === 1062) {
+      const dupErr = new Error('You have already reviewed this course');
+      dupErr.statusCode = 409;
+      throw dupErr;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -63,7 +72,7 @@ export async function updateReview(id, { rating, title, text }) {
   const pool = getPool();
   
   // Build dynamic update set
-  const updates = ['moderation_status = "pending"', 'updated_at = NOW()'];
+  const updates = ["moderation_status = 'pending'", 'updated_at = NOW()'];
   const values = [];
 
   if (rating !== undefined) {
@@ -128,13 +137,14 @@ export async function moderateReviewAndRecalculateRating(reviewId, courseId, mod
       throw new Error(`Course ${courseId} not found during review moderation`);
     }
 
-    // 3. Dynamically recalculate aggregates exclusively from approved reviews
+    // 3. Dynamically recalculate aggregates exclusively from approved, active-user reviews
     const [statsRows] = await connection.query(
       `SELECT 
-         COALESCE(ROUND(AVG(rating), 2), 0.00) AS avg_rating,
+         COALESCE(ROUND(AVG(cr.rating), 2), 0.00) AS avg_rating,
          COUNT(*) AS total_count
-       FROM course_reviews
-       WHERE course_id = ? AND moderation_status = 'approved'`,
+       FROM course_reviews cr
+       JOIN users u ON u.id = cr.user_id
+       WHERE cr.course_id = ? AND cr.moderation_status = 'approved' AND u.deleted_at IS NULL`,
       [courseId]
     );
 
@@ -181,10 +191,11 @@ export async function recalculateCourseRating(courseId, clientConnection = null)
 
   const [statsRows] = await db.query(
     `SELECT 
-       COALESCE(ROUND(AVG(rating), 2), 0.00) AS avg_rating,
+       COALESCE(ROUND(AVG(cr.rating), 2), 0.00) AS avg_rating,
        COUNT(*) AS total_count
-     FROM course_reviews
-     WHERE course_id = ? AND moderation_status = 'approved'`,
+     FROM course_reviews cr
+     JOIN users u ON u.id = cr.user_id
+     WHERE cr.course_id = ? AND cr.moderation_status = 'approved' AND u.deleted_at IS NULL`,
     [courseId]
   );
 
@@ -206,19 +217,31 @@ export async function recalculateCourseRating(courseId, clientConnection = null)
  */
 export async function findPublicCourseReviews(courseId, { page = 1, limit = 10, sort = 'newest' }) {
   const pool = getPool();
-  const offset = (page - 1) * limit;
+  const safePage = Math.max(1, Number(page) || 1);
+  const safeLimit = Math.min(50, Math.max(1, Number(limit) || 10));
+  const offset = (safePage - 1) * safeLimit;
 
-  let orderBy = 'ORDER BY cr.created_at DESC';
-  if (sort === 'rating_high') orderBy = 'ORDER BY cr.rating DESC, cr.created_at DESC';
-  if (sort === 'rating_low') orderBy = 'ORDER BY cr.rating ASC, cr.created_at DESC';
+  let orderBy = 'ORDER BY cr.created_at DESC, cr.id DESC';
+  if (sort === 'rating_high') orderBy = 'ORDER BY cr.rating DESC, cr.created_at DESC, cr.id DESC';
+  if (sort === 'rating_low') orderBy = 'ORDER BY cr.rating ASC, cr.created_at DESC, cr.id DESC';
 
-  const [countRows] = await pool.query(
-    `SELECT COUNT(*) AS total 
+  const [summaryRows] = await pool.query(
+    `SELECT 
+       COUNT(*) AS total,
+       COALESCE(ROUND(AVG(cr.rating), 2), 0.00) AS avg_rating,
+       SUM(CASE WHEN cr.rating = 5 THEN 1 ELSE 0 END) AS star_5,
+       SUM(CASE WHEN cr.rating = 4 THEN 1 ELSE 0 END) AS star_4,
+       SUM(CASE WHEN cr.rating = 3 THEN 1 ELSE 0 END) AS star_3,
+       SUM(CASE WHEN cr.rating = 2 THEN 1 ELSE 0 END) AS star_2,
+       SUM(CASE WHEN cr.rating = 1 THEN 1 ELSE 0 END) AS star_1
      FROM course_reviews cr
-     WHERE cr.course_id = ? AND cr.moderation_status = 'approved'`,
+     JOIN users u ON u.id = cr.user_id
+     WHERE cr.course_id = ? AND cr.moderation_status = 'approved' AND u.deleted_at IS NULL`,
     [courseId]
   );
-  const total = Number(countRows[0]?.total || 0);
+  const agg = summaryRows[0] || {};
+  const total = Number(agg.total || 0);
+  const averageRating = total > 0 ? Number(agg.avg_rating || 0) : 0;
 
   const [rows] = await pool.query(
     `SELECT 
@@ -226,10 +249,10 @@ export async function findPublicCourseReviews(courseId, { page = 1, limit = 10, 
        u.name AS user_name, u.avatar_url
      FROM course_reviews cr
      JOIN users u ON u.id = cr.user_id
-     WHERE cr.course_id = ? AND cr.moderation_status = 'approved'
+     WHERE cr.course_id = ? AND cr.moderation_status = 'approved' AND u.deleted_at IS NULL
      ${orderBy}
      LIMIT ? OFFSET ?`,
-    [courseId, limit, offset]
+    [courseId, safeLimit, offset]
   );
 
   return {
@@ -243,11 +266,56 @@ export async function findPublicCourseReviews(courseId, { page = 1, limit = 10, 
       is_verified_enrollment: Boolean(r.is_verified_enrollment),
       created_at: r.created_at,
     })),
+    summary: {
+      average_rating: averageRating,
+      total_reviews: total,
+      breakdown: {
+        5: Number(agg.star_5 || 0),
+        4: Number(agg.star_4 || 0),
+        3: Number(agg.star_3 || 0),
+        2: Number(agg.star_2 || 0),
+        1: Number(agg.star_1 || 0),
+      },
+    },
     total,
-    page,
-    limit,
-    totalPages: Math.ceil(total / limit) || 1,
+    page: safePage,
+    limit: safeLimit,
+    totalPages: Math.ceil(total / safeLimit) || 1,
   };
+}
+
+/**
+ * Retrieve authenticated student's own reviews across all moderation statuses
+ */
+export async function findStudentReviews(userId) {
+  const pool = getPool();
+  const [rows] = await pool.query(
+    `SELECT 
+       cr.id, cr.course_id, cr.rating, cr.title, cr.text,
+       cr.moderation_status, cr.is_verified_enrollment, cr.created_at, cr.updated_at,
+       co.course_name, co.slug AS course_slug, co.thumbnail_url AS course_thumbnail_url
+     FROM course_reviews cr
+     JOIN courses co ON co.id = cr.course_id
+     WHERE cr.user_id = ? AND co.deleted_at IS NULL
+     ORDER BY cr.updated_at DESC, cr.id DESC`,
+    [userId]
+  );
+
+  return rows.map(r => ({
+    id: Number(r.id),
+    course_id: Number(r.course_id),
+    course_name: r.course_name,
+    course_slug: r.course_slug,
+    thumbnail_url: r.course_thumbnail_url || null,
+    course_thumbnail_url: r.course_thumbnail_url || null,
+    rating: Number(r.rating),
+    title: r.title,
+    text: r.text,
+    moderation_status: r.moderation_status,
+    is_verified_enrollment: Boolean(r.is_verified_enrollment),
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  }));
 }
 
 /**

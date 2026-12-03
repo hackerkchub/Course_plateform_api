@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test tests/**/*.test.js",
+    "test": "node scripts/run-tests.mjs",
     "check-db": "node scripts/verify-db.js",
     "migrate": "node migrations/runner.js",
     "seed": "node seeds/seed_runner.js"

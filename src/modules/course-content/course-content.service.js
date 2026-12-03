@@ -2,6 +2,7 @@ import * as contentRepo from './course-content.repository.js';
 import * as courseRepo from '../courses/course.repository.js';
 import { getPool } from '../../config/db.js';
 import { recordAuditLog } from '../../utils/auditLogger.js';
+import { normalizeToMysqlDatetime } from '../../utils/dateUtils.js';
 
 async function ensureCourseExists(courseId) {
   const course = await courseRepo.findCourseByIdAdmin(courseId);
@@ -184,6 +185,19 @@ export async function getCourseOffers(courseId) {
 export async function createOffer(courseId, data, actorId, ipAddress) {
   await ensureCourseExists(courseId);
 
+  const normalizedStartsAt = normalizeToMysqlDatetime(data.starts_at);
+  const normalizedEndsAt = normalizeToMysqlDatetime(data.ends_at);
+  if (!normalizedStartsAt || !normalizedEndsAt) {
+    const error = new Error('starts_at and ends_at must be valid datetimes');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (normalizedEndsAt <= normalizedStartsAt) {
+    const error = new Error('ends_at must be strictly after starts_at');
+    error.statusCode = 400;
+    throw error;
+  }
+
   if (data.coupon_code) {
     const existingCoupon = await contentRepo.getOfferByCouponCode(data.coupon_code.toUpperCase());
     if (existingCoupon) {
@@ -193,7 +207,13 @@ export async function createOffer(courseId, data, actorId, ipAddress) {
     }
   }
 
-  const offer = await contentRepo.createOffer(courseId, data);
+  const normalizedPayload = {
+    ...data,
+    starts_at: normalizedStartsAt,
+    ends_at: normalizedEndsAt,
+  };
+
+  const offer = await contentRepo.createOffer(courseId, normalizedPayload);
 
   await recordAuditLog({
     actor_id: actorId,
@@ -215,6 +235,34 @@ export async function updateOffer(offerId, data, actorId, ipAddress) {
     throw error;
   }
 
+  const normalizedPayload = { ...data };
+  if (data.starts_at !== undefined) {
+    const normalizedStart = normalizeToMysqlDatetime(data.starts_at);
+    if (!normalizedStart) {
+      const error = new Error('starts_at must be a valid datetime');
+      error.statusCode = 400;
+      throw error;
+    }
+    normalizedPayload.starts_at = normalizedStart;
+  }
+  if (data.ends_at !== undefined) {
+    const normalizedEnd = normalizeToMysqlDatetime(data.ends_at);
+    if (!normalizedEnd) {
+      const error = new Error('ends_at must be a valid datetime');
+      error.statusCode = 400;
+      throw error;
+    }
+    normalizedPayload.ends_at = normalizedEnd;
+  }
+
+  const effectiveStart = normalizedPayload.starts_at ?? normalizeToMysqlDatetime(existing.starts_at);
+  const effectiveEnd = normalizedPayload.ends_at ?? normalizeToMysqlDatetime(existing.ends_at);
+  if (effectiveStart && effectiveEnd && effectiveEnd <= effectiveStart) {
+    const error = new Error('ends_at must be strictly after starts_at');
+    error.statusCode = 400;
+    throw error;
+  }
+
   if (data.coupon_code) {
     const existingCoupon = await contentRepo.getOfferByCouponCode(data.coupon_code.toUpperCase(), offerId);
     if (existingCoupon) {
@@ -224,7 +272,7 @@ export async function updateOffer(offerId, data, actorId, ipAddress) {
     }
   }
 
-  const updated = await contentRepo.updateOffer(offerId, data);
+  const updated = await contentRepo.updateOffer(offerId, normalizedPayload);
 
   await recordAuditLog({
     actor_id: actorId,
