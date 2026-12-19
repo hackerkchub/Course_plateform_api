@@ -162,11 +162,13 @@ describe('Vidyarthiwala Production CORS & Auth Compatibility Suite', () => {
       email_verified: true,
     }));
 
+    // Production cookie options check
     const cookieOpts = getCookieOptions(false);
     assert.equal(cookieOpts.httpOnly, true);
     assert.equal(cookieOpts.secure, true);
     assert.equal(cookieOpts.sameSite, 'lax');
     assert.equal(cookieOpts.path, '/');
+    assert.equal(cookieOpts.domain, '.vidyarthiwala.live');
 
     const loginRes = await fetch(`${baseUrl}/api/auth/google`, {
       method: 'POST',

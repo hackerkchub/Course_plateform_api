@@ -52,10 +52,27 @@ export function hashToken(token) {
 
 function resolveCookieDomain() {
   const raw = typeof env.COOKIE_DOMAIN === 'string' ? env.COOKIE_DOMAIN.trim() : '';
-  if (!raw || raw.includes('localhost') || raw === '127.0.0.1') {
-    return undefined;
+  if (raw && !raw.includes('localhost') && raw !== '127.0.0.1') {
+    return raw;
   }
-  return raw;
+
+  // Share auth cookies across vidyarthiwala.live and api.vidyarthiwala.live in production
+  if (env.NODE_ENV === 'production') {
+    const candidates = [env.FRONTEND_URL, env.COURSE_SITE_URL];
+    for (const candidate of candidates) {
+      if (!candidate || typeof candidate !== 'string') continue;
+      try {
+        const hostname = new URL(candidate).hostname.toLowerCase();
+        if (hostname === 'vidyarthiwala.live' || hostname.endsWith('.vidyarthiwala.live')) {
+          return '.vidyarthiwala.live';
+        }
+      } catch {
+        // Ignore malformed URLs
+      }
+    }
+  }
+
+  return undefined;
 }
 
 /**
@@ -98,16 +115,19 @@ export function setAuthCookies(res, accessToken, refreshToken) {
 export function clearAuthCookies(res) {
   const isProduction = env.NODE_ENV === 'production';
   const domain = resolveCookieDomain();
-  const clearOpts = {
+  const baseClearOpts = {
     httpOnly: true,
     secure: isProduction,
     sameSite: 'lax',
     path: '/',
-    ...(domain ? { domain } : {}),
   };
 
-  res.clearCookie('access_token', clearOpts);
-  res.clearCookie('refresh_token', clearOpts);
+  if (domain) {
+    res.clearCookie('access_token', { ...baseClearOpts, domain });
+    res.clearCookie('refresh_token', { ...baseClearOpts, domain });
+  }
+  res.clearCookie('access_token', baseClearOpts);
+  res.clearCookie('refresh_token', baseClearOpts);
 }
 
 export default {
