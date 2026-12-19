@@ -122,6 +122,7 @@ app.set('trust proxy', 1);
 // Apply Security Middleware
 app.use(helmetMiddleware);
 app.use(corsMiddleware);
+app.options('*', corsMiddleware);
 app.use(cookieParserMiddleware);
 app.use(express.json({
   limit: '2mb',

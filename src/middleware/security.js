@@ -8,19 +8,29 @@ import { generalRateLimiter } from './rateLimiter.js';
 const helmetMiddleware = helmet({
   contentSecurityPolicy: env.NODE_ENV === 'production',
   crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
 });
 
 const LOCAL_DEV_ORIGIN_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 
-function addExactOrigin(allowedSet, rawOrigin) {
+const PRODUCTION_VIDYARTHIWALA_ORIGINS = Object.freeze([
+  'https://vidyarthiwala.live',
+  'https://www.vidyarthiwala.live',
+]);
+
+function addExactOrigin(allowedSet, rawOrigin, { allowLocalhost = true } = {}) {
   if (!rawOrigin || typeof rawOrigin !== 'string') return;
   const trimmed = rawOrigin.trim();
   if (!trimmed || trimmed.includes('*')) return;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      allowedSet.add(parsed.origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return;
     }
+    if (!allowLocalhost && LOCAL_DEV_ORIGIN_RE.test(parsed.origin)) {
+      return;
+    }
+    allowedSet.add(parsed.origin);
   } catch {
     // Ignore invalid origin strings
   }
@@ -28,9 +38,10 @@ function addExactOrigin(allowedSet, rawOrigin) {
 
 /**
  * Validates whether a request Origin is permitted for credentialed CORS.
- * Preserves strict origin matching in production (supporting https://vidyarthiwala.live,
- * https://www.vidyarthiwala.live, FRONTEND_URL, and explicit CORS_ALLOWED_ORIGINS),
- * while restricting non-production browser origins to localhost / loopback addresses.
+ * In production: enforces an explicit allowlist containing https://vidyarthiwala.live,
+ * https://www.vidyarthiwala.live, configured non-localhost FRONTEND_URL, and explicit
+ * CORS_ALLOWED_ORIGINS (never wildcard '*' and never localhost).
+ * In non-production: additionally allows localhost / loopback origins for local development.
  */
 export function isAllowedCorsOrigin(
   origin,
@@ -38,7 +49,7 @@ export function isAllowedCorsOrigin(
   frontendUrl = env.FRONTEND_URL,
   extraOrigins = env.CORS_ALLOWED_ORIGINS
 ) {
-  // Allow requests with no origin (e.g. mobile apps, curl, automated tests)
+  // Allow requests with no origin (e.g. mobile apps, curl, SSR, automated tests)
   if (!origin) return true;
 
   let normalizedRequestOrigin;
@@ -48,34 +59,28 @@ export function isAllowedCorsOrigin(
     return false;
   }
 
+  const isProduction = nodeEnv === 'production';
   const allowedOrigins = new Set();
-  addExactOrigin(allowedOrigins, frontendUrl);
 
-  // Pair Vidyarthiwala apex and www origins cleanly when targeting Vidyarthiwala
-  if (
-    allowedOrigins.has('https://vidyarthiwala.live') ||
-    allowedOrigins.has('https://www.vidyarthiwala.live')
-  ) {
-    allowedOrigins.add('https://vidyarthiwala.live');
-    allowedOrigins.add('https://www.vidyarthiwala.live');
-  }
+  addExactOrigin(allowedOrigins, frontendUrl, { allowLocalhost: !isProduction });
 
   if (typeof extraOrigins === 'string' && extraOrigins.trim()) {
     for (const candidate of extraOrigins.split(',')) {
-      addExactOrigin(allowedOrigins, candidate);
+      addExactOrigin(allowedOrigins, candidate, { allowLocalhost: !isProduction });
     }
   }
 
-  if (nodeEnv === 'production' && allowedOrigins.size === 0) {
-    allowedOrigins.add('https://vidyarthiwala.live');
-    allowedOrigins.add('https://www.vidyarthiwala.live');
+  if (isProduction) {
+    for (const prodOrigin of PRODUCTION_VIDYARTHIWALA_ORIGINS) {
+      allowedOrigins.add(prodOrigin);
+    }
   }
 
   if (allowedOrigins.has(normalizedRequestOrigin)) {
     return true;
   }
 
-  if (nodeEnv !== 'production') {
+  if (!isProduction) {
     return LOCAL_DEV_ORIGIN_RE.test(normalizedRequestOrigin);
   }
 
@@ -93,7 +98,9 @@ const corsMiddleware = cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
+  optionsSuccessStatus: 204,
+  preflightContinue: false,
 });
 
 const cookieParserMiddleware = cookieParser();

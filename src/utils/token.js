@@ -50,6 +50,14 @@ export function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+function resolveCookieDomain() {
+  const raw = typeof env.COOKIE_DOMAIN === 'string' ? env.COOKIE_DOMAIN.trim() : '';
+  if (!raw || raw.includes('localhost') || raw === '127.0.0.1') {
+    return undefined;
+  }
+  return raw;
+}
+
 /**
  * Returns cookie options matching security specifications
  * @param {boolean} isRefreshToken
@@ -57,11 +65,13 @@ export function hashToken(token) {
  */
 export function getCookieOptions(isRefreshToken = false) {
   const isProduction = env.NODE_ENV === 'production';
+  const domain = resolveCookieDomain();
   return {
     httpOnly: true,
     secure: isProduction,
     sameSite: 'lax',
     path: '/',
+    ...(domain ? { domain } : {}),
     maxAge: isRefreshToken ? REFRESH_TOKEN_MAX_AGE_MS : ACCESS_TOKEN_MAX_AGE_MS,
   };
 }
@@ -87,11 +97,13 @@ export function setAuthCookies(res, accessToken, refreshToken) {
  */
 export function clearAuthCookies(res) {
   const isProduction = env.NODE_ENV === 'production';
+  const domain = resolveCookieDomain();
   const clearOpts = {
     httpOnly: true,
     secure: isProduction,
     sameSite: 'lax',
     path: '/',
+    ...(domain ? { domain } : {}),
   };
 
   res.clearCookie('access_token', clearOpts);

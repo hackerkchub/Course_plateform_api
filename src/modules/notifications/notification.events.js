@@ -1,6 +1,7 @@
 import repo from './notification.repository.js';
 import { env } from '../../config/env.js';
 import { BRAND_CONFIG, getEmailLogoUrl } from '../../config/brand.js';
+import { getCourseSiteUrl } from '../../utils/urlHelper.js';
 
 const BRAND_NAME = BRAND_CONFIG.name;
 
@@ -129,7 +130,7 @@ function escapeHtml(value) {
 }
 
 function getBaseSiteUrl() {
-  return (env.COURSE_SITE_URL || env.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '');
+  return getCourseSiteUrl();
 }
 
 function buildAdminLink(relativePath) {

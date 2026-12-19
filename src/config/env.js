@@ -33,6 +33,7 @@ const envSchema = z.object({
   // CORS and Frontend URL
   FRONTEND_URL: z.string().url('FRONTEND_URL must be a valid URL').default('http://localhost:3000'),
   CORS_ALLOWED_ORIGINS: z.string().optional(),
+  COOKIE_DOMAIN: z.string().trim().optional(),
 
   // Centralized Course / Website Public Base URL (Configurable for Phase 3B)
   COURSE_SITE_URL: z.string().url('COURSE_SITE_URL must be a valid URL').optional(),
