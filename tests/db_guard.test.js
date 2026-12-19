@@ -11,6 +11,9 @@ describe('Production Database Guard & Allowlist Verification', () => {
       'course_platform_db',
       'softmaxs_course_platform_db',
       'g9expert_course_plateform_db',
+      'vidyarthiwala_db',
+      'g9expert_vidyarthiwala_db',
+      'g9expert_vidyarthiwala',
     ]);
   });
 
@@ -49,6 +52,13 @@ describe('Production Database Guard & Allowlist Verification', () => {
       true,
       'g9expert_course_plateform_db should be allowed in production'
     );
+  });
+
+  // 3c. Production | Vidyarthiwala dedicated databases | Allowed
+  it('Production | vidyarthiwala_db & g9expert_vidyarthiwala_db -> Allowed', () => {
+    assert.strictEqual(isAllowedDatabase('vidyarthiwala_db', 'production'), true);
+    assert.strictEqual(isAllowedDatabase('g9expert_vidyarthiwala_db', 'production'), true);
+    assert.strictEqual(isAllowedDatabase('g9expert_vidyarthiwala', 'production'), true);
   });
 
   // 4. Production | unrelated_database           | Rejected

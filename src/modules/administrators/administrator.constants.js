@@ -13,6 +13,7 @@ export const ADMIN_PERMISSION_MODULES = [
   'whatsapp',
   'notifications',
   'media',
+  'homepage',
   'system_health',
   'admin_management',
 ];

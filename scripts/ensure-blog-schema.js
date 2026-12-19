@@ -14,6 +14,9 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 const PRODUCTION_DB_NAMES = Object.freeze([
   'softmaxs_course_platform_db',
   'g9expert_course_plateform_db',
+  'vidyarthiwala_db',
+  'g9expert_vidyarthiwala_db',
+  'g9expert_vidyarthiwala',
 ]);
 
 export const EXPECTED_BLOG_SCHEMA = {

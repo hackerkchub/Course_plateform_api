@@ -4,6 +4,8 @@
  * Uses standard PDF Type 1 fonts (Helvetica, Helvetica-Bold) supported natively by all PDF viewers.
  */
 
+import { BRAND_CONFIG, getVerificationBaseUrl } from '../../config/brand.js';
+
 function escapePdfText(str) {
   if (!str) return '';
   return String(str)
@@ -16,7 +18,8 @@ export function generateCertificatePdf(certificate) {
   const studentName = escapePdfText(certificate.student_name_snapshot || 'Valued Learner');
   const courseName = escapePdfText(certificate.course_name_snapshot || 'Course');
   const certNumber = escapePdfText(certificate.certificate_number || 'GDX-CERT');
-  const orgName = escapePdfText(certificate.organization_snapshot || 'Guidexa — Softmaxs LLP');
+  const orgName = escapePdfText(certificate.organization_snapshot || BRAND_CONFIG.organizationSnapshot);
+  const verificationUrl = escapePdfText(getVerificationBaseUrl());
   const instructorName = escapePdfText(certificate.instructor_name_snapshot || 'Course Academic Team');
   
   const completionDate = certificate.course_completed_at
@@ -134,7 +137,7 @@ export function generateCertificatePdf(certificate) {
     '1 0 0 1 120 75 Tm',
     `(Certificate Number: ${certNumber}   |   Issued: ${issueDate}   |   Status: Verified) Tj`,
     '1 0 0 1 120 60 Tm',
-    '(Official Verification: https://guidexa.com/verify) Tj',
+    `(Official Verification: ${verificationUrl}) Tj`,
     'ET',
   ];
 

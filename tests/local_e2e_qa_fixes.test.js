@@ -331,7 +331,10 @@ describe('Local E2E QA Defect Regressions (Offers Datetime, is_free Filter, CORS
       assert.equal(isAllowedCorsOrigin('http://localhost.evil.com', 'development', 'http://localhost:3000'), false);
 
       assert.equal(isAllowedCorsOrigin('https://guidexa.in', 'production', 'https://guidexa.in'), true);
+      assert.equal(isAllowedCorsOrigin('https://vidyarthiwala.live', 'production', 'https://vidyarthiwala.live'), true);
+      assert.equal(isAllowedCorsOrigin('https://www.vidyarthiwala.live', 'production', 'https://vidyarthiwala.live'), true);
       assert.equal(isAllowedCorsOrigin('http://localhost:3000', 'production', 'https://guidexa.in'), false);
+      assert.equal(isAllowedCorsOrigin('https://evil.example.com', 'production', 'https://vidyarthiwala.live'), false);
     });
 
     it('rejects requests from https://evil.example.com without reflecting Access-Control-Allow-Origin', async () => {

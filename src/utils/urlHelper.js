@@ -8,11 +8,11 @@ import { env } from '../config/env.js';
  * 2. env?.COURSE_SITE_URL (validated configuration)
  * 3. process.env.FRONTEND_URL (non-localhost runtime override)
  * 4. env?.FRONTEND_URL (non-localhost validated configuration)
- * 5. Default fallback: 'https://guidexa.com'
+ * 5. Default fallback: 'https://vidyarthiwala.live'
  *
  * Trailing slashes are stripped to guarantee clean path composition without double slashes.
  *
- * @returns {string} Sanitized base URL without trailing slash (e.g. 'https://guidexa.com')
+ * @returns {string} Sanitized base URL without trailing slash (e.g. 'https://vidyarthiwala.live')
  */
 export function getCourseSiteUrl() {
   const courseSite =
@@ -31,7 +31,7 @@ export function getCourseSiteUrl() {
     return frontend.replace(/\/+$/, '');
   }
 
-  return 'https://guidexa.com';
+  return 'https://vidyarthiwala.live';
 }
 
 /**

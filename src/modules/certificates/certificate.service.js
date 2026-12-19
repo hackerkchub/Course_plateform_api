@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import * as defaultRepo from './certificate.repository.js';
 import { generateCertificatePdf } from './certificate-pdf.service.js';
+import { BRAND_CONFIG, getVerificationBaseUrl } from '../../config/brand.js';
 
 let repo = defaultRepo;
 
@@ -246,7 +247,7 @@ export async function issueCertificateForEnrollment({
     course_id: enrollment.course_id,
     student_name_snapshot: enrollment.user_name || 'Student',
     course_name_snapshot: enrollment.course_name || 'Course',
-    organization_snapshot: 'Guidexa — Softmaxs LLP',
+    organization_snapshot: BRAND_CONFIG.organizationSnapshot,
     instructor_name_snapshot: enrollment.instructor_name || 'Academic Dean',
     course_completed_at: completedAt,
     issued_at: issuedAt,
@@ -351,7 +352,7 @@ export async function getStudentCertificateById(certificateId, userId) {
 
   return {
     ...cert,
-    verification_url: `https://guidexa.com/verify/${cert.certificate_number}`,
+    verification_url: `${getVerificationBaseUrl()}/${cert.certificate_number}`,
   };
 }
 

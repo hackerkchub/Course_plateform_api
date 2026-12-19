@@ -110,6 +110,7 @@ import {
   blogInstructorRoutes,
   blogAdminRoutes,
 } from './modules/blogs/blog.routes.js';
+import { homepagePublicRoutes, homepageAdminRoutes } from './modules/homepage/homepage.routes.js';
 import internalMigrationRoutes from './modules/internal/migrations.routes.js';
 
 
@@ -166,6 +167,7 @@ app.use('/api/contact', publicContactRouter);
 app.use('/api/notifications', notificationPublicRouter);
 app.use('/api/certificates', publicCertificateRoutes);
 app.use('/api/blogs', blogPublicRoutes);
+app.use('/api/homepage', homepagePublicRoutes);
 
 // Instructor Teaching Dashboard & Course Analytics APIs (Phase 9)
 app.use('/api/instructor/analytics', instructorAnalyticsRoutes);
@@ -244,6 +246,7 @@ app.use('/api/admin/analytics/search', searchAnalyticsAdminRoutes);
 app.use('/api/admin/discussions', adminDiscussionRoutes);
 app.use('/api/admin/live-sessions', adminLiveSessionRoutes);
 app.use('/api/admin/blogs', blogAdminRoutes);
+app.use('/api/admin/homepage', homepageAdminRoutes);
 app.use('/api/admin', analyticsAdminGeneralRoutes);
 
 // Placeholder root API info route

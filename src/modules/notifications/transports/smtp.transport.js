@@ -1,5 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
+import { BRAND_CONFIG } from '../../../config/brand.js';
 
 const CRLF_OR_NULL_RE = /[\r\n\0]/;
 const MAILBOX_RE =
@@ -225,7 +226,7 @@ export async function sendEmail({ to, subject, html, text }, options = {}) {
       ? options.from
       : process.env.NOTIFICATION_FROM_EMAIL ||
         process.env.SMTP_FROM ||
-        'noreply@courseplatform.com';
+        'noreply@vidyarthiwala.live';
   const bypassMock = Boolean(options.bypassMock);
 
   // Explicit mock mode for tests and local mock testing
@@ -251,7 +252,7 @@ export async function sendEmail({ to, subject, html, text }, options = {}) {
   const sender = parseSenderAddress(rawFrom);
   const envelopeRecipient = extractEnvelopeEmail(to);
   const safeRecipientHeader = sanitizeHeaderValue(to);
-  const safeSubject = sanitizeHeaderValue(subject || 'Notification from Course Platform');
+  const safeSubject = sanitizeHeaderValue(subject || `Notification from ${BRAND_CONFIG.name}`);
   const ehloHost =
     sanitizeHeaderValue(options.ehloHost || process.env.SMTP_EHLO_DOMAIN || 'localhost').replace(
       /[^a-zA-Z0-9.-]/g,

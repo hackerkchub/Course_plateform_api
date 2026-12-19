@@ -5,7 +5,7 @@ import { getCourseSiteUrl, buildCourseUrl } from '../../utils/urlHelper.js';
 
 export { getCourseSiteUrl, buildCourseUrl };
 
-export const DEFAULT_MESSAGE_TEMPLATE = 'Hi SoftMax Admissions, I would like more information about {{course_name}} (Code: {{course_code}}). Link: {{course_url}}';
+export const DEFAULT_MESSAGE_TEMPLATE = 'Hi Vidyarthiwala Admissions, I would like more information about {{course_name}} (Code: {{course_code}}). Link: {{course_url}}';
 
 /**
  * Normalizes phone numbers for click-to-chat links into E.164 digits-only format without leading '+'.

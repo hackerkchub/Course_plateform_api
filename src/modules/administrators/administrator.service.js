@@ -113,7 +113,7 @@ function buildInvitationUrl(rawToken) {
   const baseUrl = (
     process.env.FRONTEND_URL ||
     process.env.CLIENT_URL ||
-    'http://localhost:3000'
+    (process.env.NODE_ENV === 'production' ? 'https://vidyarthiwala.live' : 'http://localhost:3000')
   ).replace(/\/+$/, '');
   return `${baseUrl}/login?adminInvite=${encodeURIComponent(rawToken)}`;
 }

@@ -74,6 +74,7 @@ jobs:
             **/.env.*
             **/.env*
             .htaccess
+            .htaccess*
             **/.htaccess
             **/.htaccess*
             uploads/**
@@ -145,6 +146,7 @@ jobs:
             **/.env.*
             **/.env*
             .htaccess
+            .htaccess*
             **/.htaccess
             **/.htaccess*
             uploads/**

@@ -263,7 +263,7 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
         course_id: Number(data.course_id),
         student_name_snapshot: data.student_name_snapshot,
         course_name_snapshot: data.course_name_snapshot,
-        organization_snapshot: data.organization_snapshot || 'Guidexa — Softmaxs LLP',
+        organization_snapshot: data.organization_snapshot || 'Vidyarthiwala',
         instructor_name_snapshot: data.instructor_name_snapshot || null,
         course_completed_at: data.course_completed_at,
         issued_at: data.issued_at,
@@ -533,7 +533,7 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       const cert = await issueCertificateForEnrollment({ enrollmentId: 101, userId: 10, courseId: 1 });
       assert.equal(cert.student_name_snapshot, 'Kapil Chilhate');
       assert.equal(cert.course_name_snapshot, 'Full Stack Web Development');
-      assert.equal(cert.organization_snapshot, 'Guidexa — Softmaxs LLP');
+      assert.equal(cert.organization_snapshot, 'Vidyarthiwala');
 
       // Mutate current enrollment / user profile in database
       mockEnrollments['10:1'].user_name = 'Changed Later';
@@ -560,7 +560,7 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       assert.equal(verified.certificate_number, cert.certificate_number);
       assert.equal(verified.student_name, 'Kapil Chilhate');
       assert.equal(verified.course_name, 'Full Stack Web Development');
-      assert.equal(verified.organization, 'Guidexa — Softmaxs LLP');
+      assert.equal(verified.organization, 'Vidyarthiwala');
 
       // PRIVACY AUDIT: Ensure sensitive fields are NEVER leaked
       assert.equal(verified.student_email, undefined);
@@ -708,7 +708,7 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
         certificate_number: 'GDX-2026-TEST-CERT',
         student_name_snapshot: 'Jane Doe',
         course_name_snapshot: 'Cloud Architecture Mastery',
-        organization_snapshot: 'Guidexa — Softmaxs LLP',
+        organization_snapshot: 'Vidyarthiwala',
         instructor_name_snapshot: 'Dr. Jane Smith',
         course_completed_at: '2026-11-20T00:00:00Z',
         issued_at: '2026-11-21T00:00:00Z',

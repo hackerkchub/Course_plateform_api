@@ -1,7 +1,31 @@
 import repo from './notification.repository.js';
 import { env } from '../../config/env.js';
+import { BRAND_CONFIG, getEmailLogoUrl } from '../../config/brand.js';
 
-const BRAND_NAME = 'Guidexa Course Platform';
+const BRAND_NAME = BRAND_CONFIG.name;
+
+function wrapBrandedEmailHtml(bodyHtml) {
+  const logoUrl = escapeHtml(getEmailLogoUrl());
+  const siteUrl = escapeHtml(getBaseSiteUrl());
+  return `
+    <div style="background-color:#f8fafc;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;">
+      <div style="max-width:600px;margin:0 auto;background-color:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+        <div style="height:5px;background:linear-gradient(90deg,#1B366D 0%,#F08020 100%);"></div>
+        <div style="padding:18px 24px;border-bottom:1px solid #f1f5f9;background-color:#ffffff;">
+          <a href="${siteUrl}" style="text-decoration:none;color:#1B366D;display:inline-block;">
+            <img src="${logoUrl}" alt="${escapeHtml(BRAND_CONFIG.name)} — ${escapeHtml(BRAND_CONFIG.tagline)}" width="180" style="display:block;max-width:180px;height:auto;border:0;" />
+          </a>
+        </div>
+        <div style="padding:24px;color:#1e293b;line-height:1.6;">
+          ${bodyHtml}
+        </div>
+        <div style="padding:14px 24px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
+          <strong>${escapeHtml(BRAND_CONFIG.name)}</strong> &bull; ${escapeHtml(BRAND_CONFIG.tagline)}
+        </div>
+      </div>
+    </div>
+  `.trim();
+}
 
 const DEFAULT_EVENT_SETTINGS = {
   student_registered: {
@@ -524,7 +548,7 @@ function buildNotificationPayload(eventType, eventData = {}, recipientType = 'su
       smsText = `${brand}: ${eventType}`;
   }
 
-  return { title, subject, html, text, smsText, templateName };
+  return { title, subject, html: wrapBrandedEmailHtml(html), text, smsText, templateName };
 }
 
 /**

@@ -21,7 +21,7 @@ export async function sendSmsMessage({ to, text }, options = {}) {
 
   const provider = (options.provider || process.env.SMS_PROVIDER || 'webhook').trim().toLowerCase();
   const apiKey = options.apiKey || process.env.SMS_API_KEY;
-  const senderId = options.senderId || process.env.SMS_SENDER_ID || 'GUIDXA';
+  const senderId = options.senderId || process.env.SMS_SENDER_ID || 'VIDYAR';
   const webhookUrl = options.webhookUrl || process.env.SMS_WEBHOOK_URL;
   const bypassMock = Boolean(options.bypassMock);
 

@@ -3,6 +3,7 @@ import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
+import { ALLOWED_PRODUCTION_DATABASES as ALLOWED_DATABASES } from '../src/config/db.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,11 +17,6 @@ const config = {
   password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'course_platform_db',
 };
-
-const ALLOWED_DATABASES = Object.freeze([
-  'course_platform_db',
-  'softmaxs_course_platform_db',
-]);
 
 async function seedSuperAdmin() {
   console.log('\n--- Super Admin Idempotent Seeder ---');

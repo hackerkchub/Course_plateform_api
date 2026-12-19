@@ -4,6 +4,10 @@
   "description": "Course Platform Backend API using Node.js, Express, and MySQL",
   "main": "src/server.js",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0 <23.0.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",

@@ -1,6 +1,7 @@
 import express from 'express';
 import { env } from '../config/env.js';
 import { checkDbHealth } from '../config/db.js';
+import { BRAND_CONFIG } from '../config/brand.js';
 import { sendSuccess } from '../utils/response.js';
 
 const router = express.Router();
@@ -27,6 +28,8 @@ function getKolkataISOString() {
 router.get('/', (req, res) => {
   return sendSuccess(res, 'Course Platform API is healthy', {
     status: 'up',
+    service: 'Vidyarthiwala API',
+    brand: BRAND_CONFIG.name,
     uptime: Math.floor(process.uptime()),
     timestamp: getKolkataISOString(),
     environment: env.NODE_ENV,

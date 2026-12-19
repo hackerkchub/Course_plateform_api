@@ -39,9 +39,9 @@ describe('Phase 3B: Dynamic URL Configuration & WhatsApp Link Centralization', (
   // 1. Centralized Base URL Resolution
   // =========================================================================
   describe('1. Centralized Base URL Resolution (getCourseSiteUrl)', () => {
-    it('1.1 should default to https://guidexa.com when no environment variable is provided', () => {
+    it('1.1 should default to https://vidyarthiwala.live when no environment variable is provided', () => {
       const url = getCourseSiteUrl();
-      assert.strictEqual(url, 'https://guidexa.com');
+      assert.strictEqual(url, 'https://vidyarthiwala.live');
     });
 
     it('1.2 should prioritize COURSE_SITE_URL when set in environment', () => {
@@ -133,12 +133,12 @@ describe('Phase 3B: Dynamic URL Configuration & WhatsApp Link Centralization', (
   // 3. WhatsApp Message Interpolation & Branding Immutability
   // =========================================================================
   describe('3. WhatsApp Message Interpolation & Branding Immutability', () => {
-    it('3.1 should preserve exact DEFAULT_MESSAGE_TEMPLATE with Softmaxs branding and greeting', () => {
+    it('3.1 should preserve exact DEFAULT_MESSAGE_TEMPLATE with Vidyarthiwala branding and greeting', () => {
       assert.strictEqual(
         DEFAULT_MESSAGE_TEMPLATE,
-        'Hi SoftMax Admissions, I would like more information about {{course_name}} (Code: {{course_code}}). Link: {{course_url}}'
+        'Hi Vidyarthiwala Admissions, I would like more information about {{course_name}} (Code: {{course_code}}). Link: {{course_url}}'
       );
-      assert.ok(DEFAULT_MESSAGE_TEMPLATE.startsWith('Hi SoftMax Admissions'));
+      assert.ok(DEFAULT_MESSAGE_TEMPLATE.startsWith('Hi Vidyarthiwala Admissions'));
     });
 
     it('3.2 should interpolate dynamic fallback course_url when none is explicitly passed in vars', () => {
@@ -151,7 +151,7 @@ describe('Phase 3B: Dynamic URL Configuration & WhatsApp Link Centralization', (
 
       assert.strictEqual(
         interpolated,
-        'Hi SoftMax Admissions, I would like more information about Data Analytics with Python (Code: DA-PY-101). Link: https://guidexa.com'
+        'Hi Vidyarthiwala Admissions, I would like more information about Data Analytics with Python (Code: DA-PY-101). Link: https://guidexa.com'
       );
     });
 
@@ -165,7 +165,7 @@ describe('Phase 3B: Dynamic URL Configuration & WhatsApp Link Centralization', (
 
       assert.strictEqual(
         interpolated,
-        'Hi SoftMax Admissions, I would like more information about Mobile App Development (Code: MAD-202). Link: https://future-live-domain.com'
+        'Hi Vidyarthiwala Admissions, I would like more information about Mobile App Development (Code: MAD-202). Link: https://future-live-domain.com'
       );
     });
 
@@ -181,7 +181,7 @@ describe('Phase 3B: Dynamic URL Configuration & WhatsApp Link Centralization', (
 
       assert.strictEqual(
         interpolated,
-        'Hi SoftMax Admissions, I would like more information about Full Stack Developer with MERN Stack (Code: FSD-MERN-001). Link: https://guidexa.com/courses/full-stack-developer-with-mern-stack'
+        'Hi Vidyarthiwala Admissions, I would like more information about Full Stack Developer with MERN Stack (Code: FSD-MERN-001). Link: https://guidexa.com/courses/full-stack-developer-with-mern-stack'
       );
     });
 
@@ -197,8 +197,8 @@ describe('Phase 3B: Dynamic URL Configuration & WhatsApp Link Centralization', (
 
       const clickUrl = buildClickToChatUrl(normalizedPhone, message);
       assert.ok(clickUrl.startsWith('https://wa.me/919752509672?text='));
-      assert.ok(clickUrl.includes(encodeURIComponent('Hi SoftMax Admissions')));
-      assert.ok(clickUrl.includes(encodeURIComponent('https://guidexa.com/courses/full-stack-dev')));
+      assert.ok(clickUrl.includes(encodeURIComponent('Hi Vidyarthiwala Admissions')));
+      assert.ok(clickUrl.includes(encodeURIComponent('https://vidyarthiwala.live/courses/full-stack-dev')));
     });
   });
 });

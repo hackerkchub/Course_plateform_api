@@ -5,6 +5,8 @@ import { sendWhatsAppMessage } from './transports/whatsapp.transport.js';
 import { buildWhatsAppParameters } from './notification.events.js';
 import { classifyAndSanitizeNotificationError } from './notification.errors.js';
 
+import { BRAND_CONFIG } from '../../config/brand.js';
+
 let workerInterval = null;
 let isProcessing = false;
 
@@ -19,7 +21,7 @@ async function processNotification(item) {
     if (item.channel === 'email') {
       result = await sendEmail({
         to: item.recipient,
-        subject: payload.subject || item.title || 'Notification from Course Platform',
+        subject: payload.subject || item.title || `Notification from ${BRAND_CONFIG.name}`,
         html: payload.html,
         text: payload.text,
       });

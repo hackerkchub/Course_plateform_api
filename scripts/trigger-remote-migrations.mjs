@@ -3,7 +3,7 @@ import process from 'node:process';
 import { signMigrationRequest } from '../src/modules/internal/migrations.signing.js';
 
 function getRequiredBaseUrl() {
-  const raw = (process.env.PROD_API_URL || process.env.API_BASE_URL || 'https://api.guidexa.in').trim();
+  const raw = (process.env.PROD_API_URL || process.env.API_BASE_URL || 'https://api.vidyarthiwala.live').trim();
   return raw.replace(/\/+$/, '').replace(/\/api$/, '');
 }
 

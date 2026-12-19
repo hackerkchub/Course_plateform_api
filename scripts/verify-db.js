@@ -2,6 +2,7 @@ import mysql from 'mysql2/promise';
 import dotenv from 'dotenv';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ALLOWED_PRODUCTION_DATABASES as ALLOWED_DATABASES } from '../src/config/db.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,12 +18,6 @@ const config = {
   database: process.env.DB_NAME || 'course_platform_db',
   connectTimeout: 5000,
 };
-
-const ALLOWED_DATABASES = Object.freeze([
-  'course_platform_db',
-  'softmaxs_course_platform_db',
-  'g9expert_course_plateform_db',
-]);
 
 async function verifyDatabaseConnection() {
   console.log('\n--- Dedicated MySQL Read-Only Verification ---');

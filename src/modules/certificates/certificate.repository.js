@@ -1,4 +1,5 @@
 import { getPool } from '../../config/db.js';
+import { BRAND_CONFIG } from '../../config/brand.js';
 
 export async function findCertificateById(id, connection = null) {
   const db = connection || getPool();
@@ -70,7 +71,7 @@ export async function createCertificate(data, connection = null) {
     Number(data.course_id),
     data.student_name_snapshot,
     data.course_name_snapshot,
-    data.organization_snapshot || 'Guidexa — Softmaxs LLP',
+    data.organization_snapshot || BRAND_CONFIG.organizationSnapshot,
     data.instructor_name_snapshot || null,
     data.course_completed_at,
     data.issued_at,

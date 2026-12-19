@@ -251,7 +251,7 @@ export function scoreColdStartCourse(course) {
   reasons.sort((a, b) => b.score - a.score);
   const topReason = reasons[0] || {
     type: 'popular_choice',
-    label: 'Popular course on Guidexa',
+    label: 'Popular course on Vidyarthiwala',
   };
 
   return {
@@ -421,7 +421,7 @@ export async function getDiscoveryFeed(userId = null, options = {}) {
     const trendingResult = await activeRepo.getTrendingCourses({ limit });
     const mapped = (trendingResult.courses || []).map(c => ({
       ...c,
-      recommendation_reason: 'Trending now on Guidexa',
+      recommendation_reason: 'Trending now on Vidyarthiwala',
       explanation_type: 'trending_now',
     }));
     feed.trending = await enrichCoursesWithWishlist(mapped, userId);
@@ -502,7 +502,7 @@ export async function getTrendingCourses(options = {}) {
 
   const mapped = (result.courses || []).map(c => ({
     ...c,
-    recommendation_reason: 'Trending now on Guidexa',
+    recommendation_reason: 'Trending now on Vidyarthiwala',
     explanation_type: 'trending_now',
   }));
   const courses = await enrichCoursesWithWishlist(mapped, options.userId || null);

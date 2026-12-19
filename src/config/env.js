@@ -32,9 +32,11 @@ const envSchema = z.object({
 
   // CORS and Frontend URL
   FRONTEND_URL: z.string().url('FRONTEND_URL must be a valid URL').default('http://localhost:3000'),
+  CORS_ALLOWED_ORIGINS: z.string().optional(),
 
   // Centralized Course / Website Public Base URL (Configurable for Phase 3B)
   COURSE_SITE_URL: z.string().url('COURSE_SITE_URL must be a valid URL').optional(),
+  BACKEND_URL: z.string().url('BACKEND_URL must be a valid URL').optional(),
 
   // File Uploads
   UPLOAD_DIR: z.string().default('uploads'),
@@ -79,7 +81,7 @@ try {
       REFRESH_TOKEN_TTL: '30d',
       GOOGLE_CLIENT_ID: 'test_google_client_id.apps.googleusercontent.com',
       FRONTEND_URL: 'http://localhost:3000',
-      COURSE_SITE_URL: 'https://guidexa.com',
+      COURSE_SITE_URL: 'https://vidyarthiwala.live',
       UPLOAD_DIR: 'uploads',
       MAX_UPLOAD_MB: 10,
       SUPER_ADMIN_EMAIL: 'superadmin@courseplatform.com',
