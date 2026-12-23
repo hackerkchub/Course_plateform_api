@@ -48,6 +48,9 @@ const envSchema = z.object({
 
   // Internal HMAC Migration Endpoint Secret (Optional locally; required in production to trigger /api/internal/migrations/*)
   MIGRATION_SIGNING_SECRET: z.string().optional(),
+
+  // Server-only HMAC secret for authenticated Next.js public catalog SSR fetches
+  INTERNAL_SSR_SECRET: z.string().optional(),
 });
 
 let validatedEnv;
