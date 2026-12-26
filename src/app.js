@@ -23,10 +23,12 @@ import {
   courseBatchAdminRoutes,
   batchAdminRoutes,
 } from './modules/batches/batch.routes.js';
+import fs from 'node:fs';
 import path from 'node:path';
 import env from './config/env.js';
 import { courseContentAdminRoutes } from './modules/course-content/course-content.routes.js';
 import { uploadAdminRoutes } from './modules/uploads/upload.routes.js';
+import { resolveDirectorSignatureDiskPath } from './modules/uploads/upload.service.js';
 import {
   materialPublicRoutes,
   courseMaterialAdminRoutes,
@@ -132,8 +134,24 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
+// Explicit dynamic handler for canonical reusable Director signature (PNG or JPEG) with no-store cache headers
+app.get('/files/certificate-assets/system/director-signature', (_req, res) => {
+  const resolved = resolveDirectorSignatureDiskPath();
+  if (!resolved || !fs.existsSync(resolved.diskPath)) {
+    return res.status(404).json({
+      success: false,
+      message: 'Director signature image has not been uploaded',
+    });
+  }
+  res.setHeader('Content-Type', resolved.mime);
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  return res.sendFile(resolved.diskPath);
+});
+
 // Serve public uploads statically under /files (Section 12: uploads/public)
 app.use('/files', express.static(path.resolve(process.cwd(), env.UPLOAD_DIR, 'public')));
+// Fallback static route for bundled institutional certificate assets (/files/certificate-assets/system/*)
+app.use('/files/certificate-assets/system', express.static(path.resolve(process.cwd(), 'src/assets/certificates')));
 
 // Apply rate limiter to /api routes
 app.use('/api', generalRateLimiter);

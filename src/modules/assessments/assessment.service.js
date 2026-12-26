@@ -1,6 +1,11 @@
 import * as defaultRepo from './assessment.repository.js';
+import {
+  syncCourseCompletionOnActivity,
+  _isUsingCustomRepo as _isUsingCustomCertRepo,
+} from '../certificates/certificate.service.js';
 
 let repo = defaultRepo;
+let completionSyncHandler = null;
 
 /**
  * Injection hook for unit and mock integration testing.
@@ -12,6 +17,24 @@ export function _setActiveRepo(customRepo) {
 
 export function _resetRepo() {
   repo = defaultRepo;
+}
+
+export function _setCompletionSyncHandler(handler) {
+  completionSyncHandler = typeof handler === 'function' ? handler : null;
+}
+
+export function _resetCompletionSyncHandler() {
+  completionSyncHandler = null;
+}
+
+async function triggerAuthoritativeCourseCompletion({ userId, courseId, ipAddress = null }) {
+  const handler = completionSyncHandler || syncCourseCompletionOnActivity;
+  const shouldRun =
+    Boolean(completionSyncHandler) || repo === defaultRepo || _isUsingCustomCertRepo();
+  if (!shouldRun) {
+    return null;
+  }
+  return handler({ userId, courseId, ipAddress });
 }
 
 // ---------------------------------------------------------------------------
@@ -606,6 +629,13 @@ export async function autoEvaluateAndCloseAttempt(attemptId, targetStatus = 'sub
     is_passed: isPassed,
   });
 
+  if (statusToSet === 'evaluated' && isPassed && assessment?.course_id) {
+    await triggerAuthoritativeCourseCompletion({
+      userId: attempt.user_id,
+      courseId: assessment.course_id,
+    });
+  }
+
   return getAttemptResult(attempt.id, attempt.user_id, 'student');
 }
 
@@ -782,6 +812,13 @@ export async function manuallyGradeAnswer(attemptId, questionId, evalData, instr
     percentage: Math.round(percentage * 100) / 100,
     is_passed: isPassed,
   });
+
+  if (allEvaluated && isPassed && assessment?.course_id) {
+    await triggerAuthoritativeCourseCompletion({
+      userId: attempt.user_id,
+      courseId: assessment.course_id,
+    });
+  }
 
   return getAttemptResult(attempt.id, attempt.user_id, 'admin');
 }

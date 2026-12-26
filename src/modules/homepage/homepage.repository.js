@@ -801,7 +801,7 @@ export async function getHomepageCourses({ featuredCourseIds = [], limit = 12 } 
       co.subcategory_id, sc.name AS subcategory_name, sc.slug AS subcategory_slug,
       co.instructor_id, ins.name AS instructor_name, ins.designation AS instructor_designation,
       ins.photo_url AS instructor_photo_url,
-      co.course_level, co.language, co.mode, co.duration_hours,
+      co.course_level, co.language, co.mode, co.duration_hours, co.duration_days,
       co.thumbnail_url, co.banner_url, co.price, co.offer_price, co.is_free, co.currency,
       co.is_featured, co.is_new, co.is_trending,
       co.total_views, co.enrollment_count, co.rating_avg, co.rating_count,

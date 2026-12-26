@@ -105,6 +105,17 @@ const EXPECTED_SCHEMA_TABLES = [
   'blog_review_history',
   // Migration 024
   'admin_invitations',
+  // Migration 025
+  'homepage_settings',
+  'homepage_sections',
+  'homepage_success_stories',
+  'homepage_testimonials',
+  'homepage_faqs',
+  // Migration 026
+  'certificate_templates',
+  'certificate_template_versions',
+  'course_certificate_mappings',
+  'certificate_reissue_history',
 ];
 
 describe('Phase 3: Database Schema & Migration Verification', () => {
@@ -123,7 +134,7 @@ describe('Phase 3: Database Schema & Migration Verification', () => {
     assert.strictEqual(rows[0]?.active_db, 'course_platform_db');
   });
 
-  it('Should verify all expected application tables (migrations 001–024) exist in course_platform_db without unexpected tables', async () => {
+  it('Should verify all expected application tables (migrations 001–026) exist in course_platform_db without unexpected tables', async () => {
     const [rows] = await connection.query(`
       SELECT TABLE_NAME AS table_name 
       FROM information_schema.tables 

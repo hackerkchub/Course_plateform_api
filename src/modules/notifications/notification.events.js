@@ -117,6 +117,28 @@ const DEFAULT_EVENT_SETTINGS = {
     notify_instructor: 0,
     notify_student: 0,
   },
+  certificate_issued: {
+    event_type: 'certificate_issued',
+    email_enabled: 1,
+    sms_enabled: 0,
+    whatsapp_enabled: 0,
+    inapp_enabled: 1,
+    notify_super_admin: 0,
+    notify_counsellor: 0,
+    notify_instructor: 0,
+    notify_student: 1,
+  },
+  certificate_revoked: {
+    event_type: 'certificate_revoked',
+    email_enabled: 0,
+    sms_enabled: 0,
+    whatsapp_enabled: 0,
+    inapp_enabled: 1,
+    notify_super_admin: 1,
+    notify_counsellor: 0,
+    notify_instructor: 0,
+    notify_student: 0,
+  },
 };
 
 function escapeHtml(value) {
@@ -541,6 +563,52 @@ function buildNotificationPayload(eventType, eventData = {}, recipientType = 'su
       break;
     }
 
+    case 'certificate_issued': {
+      const studentName = eventData.student_name || 'Learner';
+      const courseName = eventData.course_name || 'Course';
+      const certNumber = eventData.certificate_number || 'N/A';
+      const verifyUrl = eventData.verification_url || buildAdminLink('/verify');
+      const studentPortalUrl = buildAdminLink('/student/certificates');
+      title = `Certificate Issued: ${courseName}`;
+      subject = `Congratulations! Your ${brand} Certificate for ${courseName} is Ready`;
+      html = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
+          <h2 style="color: #1B366D;">Certificate Issued</h2>
+          <p>Dear ${escapeHtml(studentName)},</p>
+          <p>Congratulations on completing <strong>${escapeHtml(courseName)}</strong>! Your official certificate has been issued.</p>
+          <p><strong>Certificate Number:</strong> ${escapeHtml(certNumber)}</p>
+          <p><a href="${escapeHtml(studentPortalUrl)}" style="color: #1B366D; font-weight: bold;">Download in My Certificates</a></p>
+          <p><strong>Public Verification Link:</strong> <a href="${escapeHtml(verifyUrl)}">${escapeHtml(verifyUrl)}</a></p>
+        </div>
+      `;
+      text = `Congratulations ${studentName}! Your ${brand} certificate for ${courseName} (${certNumber}) has been issued.\nVerify: ${verifyUrl}\nPortal: ${studentPortalUrl}`;
+      smsText = `Congratulations ${studentName}! Your ${brand} certificate (${certNumber}) for ${courseName} is ready.`;
+      templateName = 'certificate_issued_notice';
+      break;
+    }
+
+    case 'certificate_revoked': {
+      const adminUrl = eventData.admin_link || buildAdminLink('/admin/certificates');
+      const certNumber = eventData.certificate_number || 'N/A';
+      const courseName = eventData.course_name || 'Course';
+      title = `Certificate Revoked: ${certNumber}`;
+      subject = `[Audit Notice] Certificate ${certNumber} Revoked`;
+      html = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1e293b;">
+          <h2 style="color: #dc2626;">Certificate Revocation Recorded</h2>
+          <p><strong>Certificate Number:</strong> ${escapeHtml(certNumber)}</p>
+          <p><strong>Course:</strong> ${escapeHtml(courseName)}</p>
+          <p><strong>Student:</strong> ${escapeHtml(eventData.student_name || 'Student')}</p>
+          <p><strong>Revoked At:</strong> ${escapeHtml(submittedAt)}</p>
+          <p><a href="${escapeHtml(adminUrl)}">Review in Admin Certificates Ledger</a></p>
+        </div>
+      `;
+      text = `Certificate ${certNumber} (${courseName}) was revoked at ${submittedAt}.\nAdmin Ledger: ${adminUrl}`;
+      smsText = '';
+      templateName = 'certificate_revoked_notice';
+      break;
+    }
+
     default:
       title = `Notification: ${eventType}`;
       subject = `Notification from ${brand}`;
@@ -732,6 +800,7 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
   const queuedNotifications = [];
   const eventRef =
     eventData.event_id ||
+    eventData.certificate_id ||
     eventData.contact_id ||
     eventData.booking_id ||
     eventData.demo_id ||
@@ -810,7 +879,14 @@ export async function emitNotificationEvent(eventType, eventData = {}) {
   return queuedNotifications;
 }
 
+export {
+  DEFAULT_EVENT_SETTINGS,
+  buildNotificationPayload,
+};
+
 export default {
   emitNotificationEvent,
   buildWhatsAppParameters,
+  DEFAULT_EVENT_SETTINGS,
+  buildNotificationPayload,
 };

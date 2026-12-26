@@ -241,7 +241,23 @@ export async function checkAndUpdateCourseCompletion(userId, courseId, connectio
   );
   const completedLessons = Number(completedRows[0]?.completed || 0);
 
-  const isCompleted = totalLessons > 0 && completedLessons >= totalLessons;
+  const [unpassedRows] = await db.query(
+    `SELECT COUNT(*) AS unpassed_required
+     FROM assessments a
+     WHERE a.course_id = ? AND a.status = 'published'
+       AND a.assessment_type IN ('final_assessment', 'module_test')
+       AND NOT EXISTS (
+         SELECT 1 FROM assessment_attempts att
+         WHERE att.assessment_id = a.id
+           AND att.user_id = ?
+           AND att.status = 'evaluated'
+           AND att.is_passed = 1
+       )`,
+    [Number(courseId), Number(userId)]
+  );
+  const unpassedRequired = Number(unpassedRows[0]?.unpassed_required || 0);
+
+  const isCompleted = totalLessons > 0 && completedLessons >= totalLessons && unpassedRequired === 0;
 
   if (isCompleted) {
     await db.query(

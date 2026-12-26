@@ -148,11 +148,39 @@ const viewsRateLimiter = rateLimit({
   },
 });
 
+/**
+ * Factory for dedicated public certificate verification rate limiter.
+ * Restricts brute-force certificate number/token enumeration.
+ */
+function createVerifyCertificateRateLimiter({
+  windowMs = 15 * 60 * 1000,
+  max = isTest ? 10000 : 30,
+} = {}) {
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (req, res) => {
+      return sendError(
+        res,
+        'Too many certificate verification requests from this IP, please try again after 15 minutes',
+        [],
+        429
+      );
+    },
+  });
+}
+
+const verifyCertificateRateLimiter = createVerifyCertificateRateLimiter();
+
 export {
   generalRateLimiter,
   authRateLimiter,
   demoFormRateLimiter,
   viewsRateLimiter,
+  verifyCertificateRateLimiter,
+  createVerifyCertificateRateLimiter,
   isValidInternalSsrRequest,
 };
 

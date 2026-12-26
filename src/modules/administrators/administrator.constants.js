@@ -9,6 +9,7 @@ export const ADMIN_PERMISSION_MODULES = [
   'contacts',
   'demo_leads',
   'eligibility',
+  'certificates',
   'reviews',
   'whatsapp',
   'notifications',

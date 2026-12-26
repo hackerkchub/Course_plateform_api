@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import { seedSuperAdmin } from './001_super_admin.js';
+import { seedDefaultCertificateTemplate } from './002_default_certificate_template.js';
 
 const __filename = fileURLToPath(import.meta.url);
 
@@ -12,6 +13,7 @@ async function runSeeds() {
 
   try {
     await seedSuperAdmin();
+    await seedDefaultCertificateTemplate();
     console.log('\n🎉 All seed scripts executed successfully.\n');
   } catch (err) {
     console.error('\n❌ Seeding failed:', err.message);

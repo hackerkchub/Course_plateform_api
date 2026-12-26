@@ -248,7 +248,7 @@ export async function findStudentEnrollments(userId, { page = 1, limit = 12, sta
         SELECT COUNT(*) 
         FROM course_lessons cl 
         JOIN course_modules cm ON cm.id = cl.module_id 
-        WHERE cm.course_id = c.id AND cl.is_published = 1
+        WHERE cm.course_id = c.id AND cl.is_published = 1 AND cm.is_published = 1
       ) AS total_lessons,
       (
         SELECT COUNT(*) 
@@ -256,6 +256,7 @@ export async function findStudentEnrollments(userId, { page = 1, limit = 12, sta
         JOIN course_lessons cl ON cl.id = lp.lesson_id 
         JOIN course_modules cm ON cm.id = cl.module_id 
         WHERE cm.course_id = c.id AND lp.user_id = ce.user_id AND lp.completed = 1
+          AND cl.is_published = 1 AND cm.is_published = 1
       ) AS completed_lessons,
       (
         SELECT lp.lesson_id 
@@ -462,7 +463,7 @@ export async function saveLessonProgress(userId, lessonId, courseId, progressDat
         `SELECT COUNT(*) AS total 
          FROM course_lessons cl 
          JOIN course_modules cm ON cm.id = cl.module_id 
-         WHERE cm.course_id = ? AND cl.is_published = 1`,
+         WHERE cm.course_id = ? AND cl.is_published = 1 AND cm.is_published = 1`,
         [courseId]
       );
       const totalLessons = Number(totalRows[0]?.total || 0);
@@ -472,12 +473,29 @@ export async function saveLessonProgress(userId, lessonId, courseId, progressDat
          FROM lesson_progress lp 
          JOIN course_lessons cl ON cl.id = lp.lesson_id 
          JOIN course_modules cm ON cm.id = cl.module_id 
-         WHERE cm.course_id = ? AND lp.user_id = ? AND lp.completed = 1`,
+         WHERE cm.course_id = ? AND lp.user_id = ? AND lp.completed = 1
+           AND cl.is_published = 1 AND cm.is_published = 1`,
         [courseId, userId]
       );
       const completedLessons = Number(completedRows[0]?.completed || 0);
 
-      if (totalLessons > 0 && completedLessons >= totalLessons) {
+      const [unpassedRows] = await connection.query(
+        `SELECT COUNT(*) AS unpassed_required
+         FROM assessments a
+         WHERE a.course_id = ? AND a.status = 'published'
+           AND a.assessment_type IN ('final_assessment', 'module_test')
+           AND NOT EXISTS (
+             SELECT 1 FROM assessment_attempts att
+             WHERE att.assessment_id = a.id
+               AND att.user_id = ?
+               AND att.status = 'evaluated'
+               AND att.is_passed = 1
+           )`,
+        [courseId, userId]
+      );
+      const unpassedRequired = Number(unpassedRows[0]?.unpassed_required || 0);
+
+      if (totalLessons > 0 && completedLessons >= totalLessons && unpassedRequired === 0) {
         courseCompleted = true;
         if (enrollment.enrollment_status === 'active') {
           await connection.query(

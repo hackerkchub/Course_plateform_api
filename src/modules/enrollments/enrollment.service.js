@@ -2,6 +2,7 @@ import { getPool } from '../../config/db.js';
 import { recordAuditLog } from '../../utils/auditLogger.js';
 import { emitNotificationEvent } from '../notifications/notification.events.js';
 import { getLatestCounsellorForStudentCourse } from '../notifications/notification.repository.js';
+import { syncCourseCompletionOnActivity } from '../certificates/certificate.service.js';
 import {
   findCourseForEnrollment,
   findBatchForEnrollment,
@@ -196,7 +197,18 @@ export async function recordStudentProgress(lessonId, body, user) {
     throw new EnrollmentServiceError('Lesson not found', 404);
   }
 
-  return saveLessonProgress(user.id, lessonId, lessonInfo.course_id, body);
+  const progressResult = await saveLessonProgress(user.id, lessonId, lessonInfo.course_id, body);
+  if (progressResult.completed && progressResult.course_completed) {
+    const syncResult = await syncCourseCompletionOnActivity({
+      userId: user.id,
+      courseId: lessonInfo.course_id,
+    });
+    if (syncResult) {
+      progressResult.course_completed = Boolean(syncResult.is_course_completed);
+      progressResult.certificate_issued = Boolean(syncResult.certificate);
+    }
+  }
+  return progressResult;
 }
 
 /**

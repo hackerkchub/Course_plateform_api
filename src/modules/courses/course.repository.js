@@ -3,6 +3,12 @@ import { interpolateWhatsAppMessage, buildClickToChatUrl, DEFAULT_MESSAGE_TEMPLA
 import { normalizeSearchQuery } from '../../utils/searchNormalizer.js';
 import { normalizeCoursePricing, fetchActiveOffersByCourseIds } from './course.pricing.js';
 
+function normalizeDurationDays(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 /**
  * Builds reusable SQL CASE relevance scoring expressions and WHERE candidate filter
  * clauses with strictly bound parameterized placeholders.
@@ -510,7 +516,7 @@ export function buildPublishedCoursesQuery(filters = {}, userId = null) {
   const courseSql = `
     SELECT 
       co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url, co.alt_text,
-      co.course_level, co.language, co.mode, co.duration_hours, co.total_lessons,
+      co.course_level, co.language, co.mode, co.duration_hours, co.duration_days, co.total_lessons,
       co.price, co.offer_price, co.is_free, co.currency, co.is_featured, co.is_new, co.is_trending,
       co.rating_avg, co.rating_count, co.total_views, co.enrollment_count,
       c.name AS category_name, c.slug AS category_slug,
@@ -599,6 +605,7 @@ export async function findPublishedCourses(filters = {}, userId = null) {
       language: c.language,
       mode: c.mode,
       duration_hours: Number(c.duration_hours),
+      duration_days: normalizeDurationDays(c.duration_days),
       total_lessons: Number(c.total_lessons),
       instructor: c.instructor_id ? {
         id: Number(c.instructor_id),
@@ -918,7 +925,7 @@ export async function findCourseBySlug(slug, userId = null) {
       language: course.language,
       mode: course.mode,
       duration_hours: Number(course.duration_hours),
-      duration_days: course.duration_days ? Number(course.duration_days) : null,
+      duration_days: normalizeDurationDays(course.duration_days),
       total_modules: Number(course.total_modules),
       total_lessons: Number(course.total_lessons),
       status: course.status,
@@ -1156,7 +1163,7 @@ export function buildCourseSearchQuery({ q, limit = 10, userId = null }) {
   const sql = `
       SELECT 
         co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url, co.alt_text,
-        co.course_level, co.language, co.mode, co.duration_hours, co.total_lessons,
+        co.course_level, co.language, co.mode, co.duration_hours, co.duration_days, co.total_lessons,
         co.price, co.offer_price, co.is_free, co.currency,
         co.rating_avg, co.rating_count, co.is_featured, co.is_new, co.is_trending,
         c.name AS category_name, c.slug AS category_slug,
@@ -1257,6 +1264,7 @@ export async function searchCatalog({ q, type = 'all', limit = 10 }, userId = nu
         language: c.language,
         mode: c.mode,
         duration_hours: Number(c.duration_hours || 0),
+        duration_days: normalizeDurationDays(c.duration_days),
         total_lessons: Number(c.total_lessons || 0),
         price: normalizedPricing.price,
         offer_price: normalizedPricing.offer_price,
@@ -1442,13 +1450,23 @@ export async function findCoursesAdmin(filters = {}) {
   const [rows] = await pool.query(`
     SELECT 
       co.id, co.course_code, co.course_name, co.slug, co.status,
+      co.duration_hours, co.duration_days, co.instructor_id,
+      COALESCE(
+        ins.name,
+        (SELECT i1.name
+         FROM course_instructors ci1
+         JOIN instructors i1 ON i1.id = ci1.instructor_id
+         WHERE ci1.course_id = co.id AND ci1.is_primary = 1
+         LIMIT 1)
+      ) AS instructor_name,
       co.price, co.offer_price, co.total_views, co.demo_request_count,
       co.enrollment_count, co.rating_avg, co.updated_at,
       c.id AS category_id, c.name AS category_name, c.slug AS category_slug,
       sc.id AS subcategory_id, sc.name AS subcategory_name, sc.slug AS subcategory_slug
     FROM courses co
-    JOIN categories c ON c.id = co.category_id
-    JOIN subcategories sc ON sc.id = co.subcategory_id
+    LEFT JOIN categories c ON c.id = co.category_id
+    LEFT JOIN subcategories sc ON sc.id = co.subcategory_id
+    LEFT JOIN instructors ins ON ins.id = co.instructor_id
     WHERE ${whereClause}
     ${orderBy}
     LIMIT ? OFFSET ?
@@ -1461,16 +1479,20 @@ export async function findCoursesAdmin(filters = {}) {
       course_name: r.course_name,
       slug: r.slug,
       status: r.status,
-      category: {
+      duration_hours: Number(r.duration_hours || 0),
+      duration_days: normalizeDurationDays(r.duration_days),
+      instructor_id: r.instructor_id !== null && r.instructor_id !== undefined ? Number(r.instructor_id) : null,
+      instructor_name: r.instructor_name || null,
+      category: r.category_id ? {
         id: Number(r.category_id),
         name: r.category_name,
         slug: r.category_slug,
-      },
-      subcategory: {
+      } : null,
+      subcategory: r.subcategory_id ? {
         id: Number(r.subcategory_id),
         name: r.subcategory_name,
         slug: r.subcategory_slug,
-      },
+      } : null,
       price: Number(r.price),
       offer_price: r.offer_price !== null ? Number(r.offer_price) : null,
       total_views: Number(r.total_views || 0),
@@ -1522,6 +1544,7 @@ export async function findCourseByIdAdmin(id) {
     price: Number(course.price),
     offer_price: course.offer_price !== null ? Number(course.offer_price) : null,
     duration_hours: Number(course.duration_hours),
+    duration_days: normalizeDurationDays(course.duration_days),
     total_modules: Number(course.total_modules),
     total_lessons: Number(course.total_lessons),
     total_views: Number(course.total_views),
@@ -1606,7 +1629,7 @@ export async function createCourse(data) {
       data.language,
       data.mode,
       data.duration_hours,
-      data.duration_days || null,
+      normalizeDurationDays(data.duration_days),
       data.thumbnail_url || null,
       data.banner_url || null,
       data.intro_video_url || null,

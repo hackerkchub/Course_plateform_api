@@ -129,6 +129,7 @@ export async function getAdminCourses(req, res, next) {
     const pagination = parsePagination(req.query, 20);
     const filters = {
       ...req.query,
+      page: pagination.page,
       limit: pagination.limit,
       offset: pagination.offset,
       sort: pagination.sort,

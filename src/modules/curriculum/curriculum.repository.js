@@ -301,21 +301,39 @@ export async function syncCourseCurriculumCounters(courseId) {
   const totalModules = Number(rows[0]?.total_modules || 0);
   const totalLessons = Number(rows[0]?.total_lessons || 0);
   const totalDurationSeconds = Number(rows[0]?.total_duration_seconds || 0);
-  const durationHours = Number((totalDurationSeconds / 3600).toFixed(2));
+  const calculatedHours = Number((totalDurationSeconds / 3600).toFixed(2));
 
-  await pool.query(`
-    UPDATE courses
-    SET 
-      total_modules = ?,
-      total_lessons = ?,
-      duration_hours = ?,
-      updated_at = NOW()
-    WHERE id = ?
-  `, [totalModules, totalLessons, durationHours, courseId]);
+  // Preserve Admin-entered course duration_hours when syllabus lessons have no video duration seconds (e.g. live/offline cohorts)
+  if (totalDurationSeconds > 0) {
+    await pool.query(`
+      UPDATE courses
+      SET 
+        total_modules = ?,
+        total_lessons = ?,
+        duration_hours = ?,
+        updated_at = NOW()
+      WHERE id = ?
+    `, [totalModules, totalLessons, calculatedHours, courseId]);
+  } else {
+    await pool.query(`
+      UPDATE courses
+      SET 
+        total_modules = ?,
+        total_lessons = ?,
+        updated_at = NOW()
+      WHERE id = ?
+    `, [totalModules, totalLessons, courseId]);
+  }
+
+  const [courseRows] = await pool.query(
+    'SELECT duration_hours FROM courses WHERE id = ? LIMIT 1',
+    [courseId]
+  );
+  const effectiveDurationHours = Number(courseRows[0]?.duration_hours ?? calculatedHours);
 
   return {
     total_modules: totalModules,
     total_lessons: totalLessons,
-    duration_hours: durationHours,
+    duration_hours: effectiveDurationHours,
   };
 }

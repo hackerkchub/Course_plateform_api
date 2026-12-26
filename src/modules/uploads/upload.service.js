@@ -64,6 +64,175 @@ export function getUploadRootDir() {
   return path.resolve(process.cwd(), env.UPLOAD_DIR);
 }
 
+export const DIRECTOR_SIGNATURE_CANONICAL_PATH = '/files/certificate-assets/system/director-signature';
+const DIRECTOR_SIGNATURE_MAX_BYTES = 5 * 1024 * 1024;
+const DIRECTOR_SIGNATURE_CANDIDATES = Object.freeze([
+  { filename: 'director-signature.png', ext: 'png', mime: 'image/png' },
+  { filename: 'director-signature.jpg', ext: 'jpg', mime: 'image/jpeg' },
+  { filename: 'director-signature.jpeg', ext: 'jpg', mime: 'image/jpeg' },
+]);
+
+export function getDirectorSignatureDir() {
+  return path.join(getUploadRootDir(), 'public', 'certificate-assets', 'system');
+}
+
+/**
+ * Resolves the currently persisted Director signature raster file on disk, if uploaded.
+ * @returns {{ diskPath: string, filename: string, ext: string, mime: string } | null}
+ */
+export function resolveDirectorSignatureDiskPath() {
+  const dir = getDirectorSignatureDir();
+  for (const candidate of DIRECTOR_SIGNATURE_CANDIDATES) {
+    const fullPath = path.join(dir, candidate.filename);
+    if (fs.existsSync(fullPath)) {
+      return {
+        diskPath: fullPath,
+        filename: candidate.filename,
+        ext: candidate.ext,
+        mime: candidate.mime,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns non-secret metadata describing whether the reusable Director signature exists on disk.
+ */
+export function getDirectorSignatureStatus() {
+  const resolved = resolveDirectorSignatureDiskPath();
+  if (!resolved) {
+    return {
+      exists: false,
+      asset_path: DIRECTOR_SIGNATURE_CANONICAL_PATH,
+      mime_type: null,
+      file_size_bytes: 0,
+      updated_at: null,
+    };
+  }
+
+  const stat = fs.statSync(resolved.diskPath);
+  return {
+    exists: true,
+    asset_path: DIRECTOR_SIGNATURE_CANONICAL_PATH,
+    mime_type: resolved.mime,
+    file_size_bytes: Number(stat.size),
+    updated_at: stat.mtime.toISOString(),
+  };
+}
+
+/**
+ * Validates and persists the reusable institutional Director signature (PNG or JPEG only).
+ * Replaces any existing signature atomically under <UPLOAD_DIR>/public/certificate-assets/system/.
+ */
+export async function saveDirectorSignatureAsset({ file, user, ip }) {
+  if (!file || !file.buffer || file.size <= 0) {
+    throw new UploadError('No signature image uploaded or file is empty', 400);
+  }
+  if (file.size > DIRECTOR_SIGNATURE_MAX_BYTES) {
+    throw new UploadError('Director signature image exceeds maximum limit of 5 MB', 400);
+  }
+
+  const rawExt = path.extname(file.originalname || '').toLowerCase();
+  if (rawExt === '.svg' || rawExt === '.svgz' || rawExt === '.html' || rawExt === '.htm') {
+    throw new UploadError('SVG and HTML files are not permitted for Director signature', 400);
+  }
+  if (!['.png', '.jpg', '.jpeg'].includes(rawExt)) {
+    throw new UploadError('Invalid signature image format. Only PNG and JPEG files are allowed', 400);
+  }
+
+  const rawMime = String(file.mimetype || '').toLowerCase().trim();
+  if (rawMime && !['image/png', 'image/jpeg', 'image/jpg'].includes(rawMime)) {
+    throw new UploadError('Invalid signature MIME type. Only image/png and image/jpeg are allowed', 400);
+  }
+
+  const headSample = file.buffer
+    .subarray(0, Math.min(file.buffer.length, 512))
+    .toString('utf8')
+    .toLowerCase();
+  if (
+    headSample.includes('<svg') ||
+    headSample.includes('<!doctype html') ||
+    headSample.includes('<html') ||
+    headSample.includes('<script') ||
+    headSample.includes('<?xml')
+  ) {
+    throw new UploadError('Unsafe markup rejected inside Director signature upload', 400);
+  }
+
+  const detected = detectMagicBytes(file.buffer);
+  if (!detected || (detected.ext !== 'png' && detected.ext !== 'jpg')) {
+    throw new UploadError(
+      'Invalid or unsupported Director signature file signature; only valid PNG and JPEG images are allowed',
+      400
+    );
+  }
+
+  const previous = getDirectorSignatureStatus();
+  const systemDir = getDirectorSignatureDir();
+  await fs.promises.mkdir(systemDir, { recursive: true });
+
+  const targetFilename = `director-signature.${detected.ext}`;
+  const targetPath = path.join(systemDir, targetFilename);
+  const tempPath = path.join(systemDir, `.tmp-director-sig-${crypto.randomUUID()}.${detected.ext}`);
+
+  await fs.promises.writeFile(tempPath, file.buffer);
+  await fs.promises.rename(tempPath, targetPath);
+
+  for (const candidate of DIRECTOR_SIGNATURE_CANDIDATES) {
+    if (candidate.filename !== targetFilename) {
+      const stalePath = path.join(systemDir, candidate.filename);
+      if (fs.existsSync(stalePath)) {
+        await fs.promises.unlink(stalePath).catch(() => {});
+      }
+    }
+  }
+
+  const status = getDirectorSignatureStatus();
+  if (user) {
+    await recordAuditLog({
+      actor_id: user.id,
+      action: 'cert_asset.director_sig_updated',
+      entity_type: 'certificate_asset',
+      entity_id: null,
+      old_value: previous.exists ? previous : null,
+      new_value: status,
+      ip_address: ip || null,
+    });
+  }
+
+  return status;
+}
+
+/**
+ * Removes the persistent Director signature file from disk cleanly without altering previously issued PDFs.
+ */
+export async function removeDirectorSignatureAsset({ user, ip }) {
+  const previous = getDirectorSignatureStatus();
+  const systemDir = getDirectorSignatureDir();
+
+  for (const candidate of DIRECTOR_SIGNATURE_CANDIDATES) {
+    const candidatePath = path.join(systemDir, candidate.filename);
+    if (fs.existsSync(candidatePath)) {
+      await fs.promises.unlink(candidatePath);
+    }
+  }
+
+  if (previous.exists && user) {
+    await recordAuditLog({
+      actor_id: user.id,
+      action: 'cert_asset.director_sig_removed',
+      entity_type: 'certificate_asset',
+      entity_id: null,
+      old_value: previous,
+      new_value: { exists: false, asset_path: DIRECTOR_SIGNATURE_CANONICAL_PATH },
+      ip_address: ip || null,
+    });
+  }
+
+  return getDirectorSignatureStatus();
+}
+
 /**
  * Validates uploaded file against purpose rules and magic-byte inspection.
  * Saves file to local disk under appropriate public or private layout.
@@ -74,6 +243,18 @@ export async function processUpload({ file, purpose, user, ip }) {
   }
 
   const rawExt = path.extname(file.originalname).toLowerCase();
+
+  if (purpose === 'certificate_asset' && (rawExt === '.svg' || rawExt === '.svgz')) {
+    throw new UploadError('SVG uploads are not allowed for certificate assets', 400);
+  }
+
+  const headSample = file.buffer
+    ? file.buffer.subarray(0, Math.min(file.buffer.length, 512)).toString('utf8').toLowerCase()
+    : '';
+  if (purpose === 'certificate_asset' && (headSample.includes('<svg') || headSample.includes('<!doctype html') || headSample.includes('<html') || headSample.includes('<script'))) {
+    throw new UploadError('Executable HTML/SVG content is not allowed for certificate assets', 400);
+  }
+
   const detected = detectMagicBytes(file.buffer);
 
   if (!detected) {
@@ -102,6 +283,25 @@ export async function processUpload({ file, purpose, user, ip }) {
 
     targetSubdir = path.join('public', 'images');
     urlPrefix = '/files/images/';
+    finalMime = detected.mime;
+  } else if (purpose === 'certificate_asset') {
+    // 1b. Certificate asset validation (backgrounds, logos, signatures, seals): max 5 MB, jpg/jpeg/png/webp only
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      throw new UploadError('Certificate asset size exceeds maximum limit of 5 MB', 400);
+    }
+
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp'];
+    if (!allowedExts.includes(rawExt)) {
+      throw new UploadError('Invalid certificate asset extension. Only .jpg, .jpeg, .png, and .webp are allowed', 400);
+    }
+
+    if (!['jpg', 'png', 'webp'].includes(detected.ext)) {
+      throw new UploadError('Certificate asset content does not match a valid raster image format', 400);
+    }
+
+    targetSubdir = path.join('public', 'certificate-assets');
+    urlPrefix = '/files/certificate-assets/';
     finalMime = detected.mime;
   } else if (purpose === 'document') {
     // 2. Document validation: max 10 MB, pdf only
@@ -152,7 +352,7 @@ export async function processUpload({ file, purpose, user, ip }) {
     else if (rawExt === '.xlsx') finalMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     else if (rawExt === '.mp4') finalMime = 'video/mp4';
   } else {
-    throw new UploadError("Invalid purpose. Must be 'image', 'document', or 'material'", 400);
+    throw new UploadError("Invalid purpose. Must be 'image', 'document', 'material', or 'certificate_asset'", 400);
   }
 
   // Safe server-side filename generation: UUID + sanitized alphanumeric name
@@ -217,12 +417,16 @@ export function resolveDiskPath(filePath) {
 
   if (relPath.startsWith('/files/images/')) {
     relPath = path.join('public', 'images', relPath.replace('/files/images/', ''));
+  } else if (relPath.startsWith('/files/certificate-assets/')) {
+    relPath = path.join('public', 'certificate-assets', relPath.replace('/files/certificate-assets/', ''));
   } else if (relPath.startsWith('/files/docs/')) {
     relPath = path.join('public', 'docs', relPath.replace('/files/docs/', ''));
   } else if (relPath.startsWith('/files/')) {
     relPath = path.join('public', relPath.replace('/files/', ''));
   } else if (relPath.startsWith('/private/materials/')) {
     relPath = path.join('private', 'materials', relPath.replace('/private/materials/', ''));
+  } else if (relPath.startsWith('/private/certificates/')) {
+    relPath = path.join('private', 'certificates', relPath.replace('/private/certificates/', ''));
   } else if (relPath.startsWith('/private/')) {
     relPath = path.join('private', relPath.replace('/private/', ''));
   } else if (relPath.startsWith('uploads/')) {
@@ -270,4 +474,8 @@ export default {
   resolveDiskPath,
   detectMagicBytes,
   getUploadRootDir,
+  getDirectorSignatureStatus,
+  saveDirectorSignatureAsset,
+  removeDirectorSignatureAsset,
+  resolveDirectorSignatureDiskPath,
 };

@@ -1,6 +1,11 @@
 import * as repo from './learning.repository.js';
+import {
+  syncCourseCompletionOnActivity,
+  _isUsingCustomRepo as _isUsingCustomCertRepo,
+} from '../certificates/certificate.service.js';
 
 let activeRepo = repo;
+let completionSyncHandler = null;
 
 /**
  * Injects a custom/mock repository for testing.
@@ -15,6 +20,23 @@ export function _setActiveRepo(customRepo) {
  */
 export function _resetRepo() {
   activeRepo = repo;
+}
+
+export function _setCompletionSyncHandler(handler) {
+  completionSyncHandler = typeof handler === 'function' ? handler : null;
+}
+
+export function _resetCompletionSyncHandler() {
+  completionSyncHandler = null;
+}
+
+async function triggerAuthoritativeCourseCompletion({ userId, courseId, ipAddress }) {
+  const handler = completionSyncHandler || syncCourseCompletionOnActivity;
+  const shouldRun = Boolean(completionSyncHandler) || activeRepo === repo || _isUsingCustomCertRepo();
+  if (!shouldRun) {
+    return null;
+  }
+  return handler({ userId, courseId, ipAddress });
 }
 
 export class LearningServiceError extends Error {
@@ -209,12 +231,23 @@ export async function updateLessonProgress(userId, courseId, lessonId, body = {}
     });
   }
 
+  let syncResult = null;
+  if (completed) {
+    syncResult = await triggerAuthoritativeCourseCompletion({
+      userId,
+      courseId: resolvedCourseId,
+      ipAddress,
+    });
+  }
+
+  const effectiveCompleted = syncResult ? Boolean(syncResult.is_course_completed) : courseCompletion.is_completed;
+
   return {
     lesson_id: Number(lessonId),
     completed: Boolean(progress.completed),
     last_position_seconds: Number(progress.last_position_seconds || 0),
     course_id: resolvedCourseId,
-    course_completed: courseCompletion.is_completed,
+    course_completed: effectiveCompleted,
     progress_percentage: progressPct,
     completed_lessons: courseCompletion.completed_lessons,
     total_lessons: courseCompletion.total_lessons,
@@ -281,12 +314,20 @@ export async function completeLesson(userId, courseId, lessonId, options = {}, i
     }
   }
 
+  const syncResult = await triggerAuthoritativeCourseCompletion({
+    userId,
+    courseId: resolvedCourseId,
+    ipAddress,
+  });
+
+  const effectiveCompleted = syncResult ? Boolean(syncResult.is_course_completed) : courseCompletion.is_completed;
+
   return {
     lesson_id: Number(lessonId),
     lesson_title: lessonInfo.lesson_title,
     course_id: resolvedCourseId,
     completed: true,
-    course_completed: courseCompletion.is_completed,
+    course_completed: effectiveCompleted,
     progress_percentage: progressPct,
     completed_lessons: courseCompletion.completed_lessons,
     total_lessons: courseCompletion.total_lessons,

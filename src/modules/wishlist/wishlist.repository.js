@@ -137,7 +137,7 @@ export async function findUserWishlist(userId, { page = 1, limit = 12 }) {
   const [rows] = await pool.query(
     `SELECT 
        co.id, co.course_name, co.slug, co.thumbnail_url, co.price, co.offer_price,
-       co.is_free, co.currency, co.course_level, co.mode, co.duration_hours, co.rating_avg, co.rating_count,
+       co.is_free, co.currency, co.course_level, co.mode, co.duration_hours, co.duration_days, co.rating_avg, co.rating_count,
        c.name AS category_name, c.slug AS category_slug, sc.name AS subcategory_name, sc.slug AS subcategory_slug,
        i.id AS instructor_id, i.name AS instructor_name, i.photo_url AS instructor_photo,
        w.created_at AS wishlisted_at
@@ -193,6 +193,7 @@ export async function findUserWishlist(userId, { page = 1, limit = 12 }) {
         course_level: r.course_level,
         mode: r.mode,
         duration_hours: Number(r.duration_hours || 0),
+        duration_days: r.duration_days !== null && r.duration_days !== undefined ? Number(r.duration_days) : null,
         rating_avg: Number(r.rating_avg || 0),
         rating_count: Number(r.rating_count || 0),
         is_wishlisted: true,

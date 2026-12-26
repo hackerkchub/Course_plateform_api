@@ -150,7 +150,7 @@ export async function findSubcategoryPage(catSlug, subSlug, filters = {}, userId
   const [courseRows] = await pool.query(`
     SELECT 
       co.id, co.course_name, co.slug, co.short_description, co.thumbnail_url, co.alt_text,
-      co.course_level, co.language, co.mode, co.duration_hours, co.total_lessons,
+      co.course_level, co.language, co.mode, co.duration_hours, co.duration_days, co.total_lessons,
       co.price, co.offer_price, co.currency, co.is_featured, co.is_new, co.is_trending,
       co.rating_avg, co.rating_count, co.total_views, co.enrollment_count,
       ins.id AS instructor_id, ins.name AS instructor_name, ins.photo_url AS instructor_photo_url,
@@ -186,6 +186,7 @@ export async function findSubcategoryPage(catSlug, subSlug, filters = {}, userId
       language: c.language,
       mode: c.mode,
       duration_hours: Number(c.duration_hours),
+      duration_days: c.duration_days !== null && c.duration_days !== undefined ? Number(c.duration_days) : null,
       total_lessons: Number(c.total_lessons),
       instructor: c.instructor_id ? {
         id: Number(c.instructor_id),

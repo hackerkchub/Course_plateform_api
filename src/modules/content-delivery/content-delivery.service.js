@@ -2,8 +2,13 @@ import path from 'node:path';
 import fs from 'node:fs';
 import * as defaultRepo from './content-delivery.repository.js';
 import env from '../../config/env.js';
+import {
+  syncCourseCompletionOnActivity,
+  _isUsingCustomRepo as _isUsingCustomCertRepo,
+} from '../certificates/certificate.service.js';
 
 let repo = defaultRepo;
+let completionSyncHandler = null;
 
 export function _setActiveRepo(customRepo) {
   repo = customRepo || defaultRepo;
@@ -11,6 +16,24 @@ export function _setActiveRepo(customRepo) {
 
 export function _resetRepo() {
   repo = defaultRepo;
+}
+
+export function _setCompletionSyncHandler(handler) {
+  completionSyncHandler = typeof handler === 'function' ? handler : null;
+}
+
+export function _resetCompletionSyncHandler() {
+  completionSyncHandler = null;
+}
+
+async function triggerAuthoritativeCourseCompletion({ userId, courseId, ipAddress }) {
+  const handler = completionSyncHandler || syncCourseCompletionOnActivity;
+  const shouldRun =
+    Boolean(completionSyncHandler) || repo === defaultRepo || _isUsingCustomCertRepo();
+  if (!shouldRun) {
+    return null;
+  }
+  return handler({ userId, courseId, ipAddress });
 }
 
 export class ContentDeliveryServiceError extends Error {
@@ -378,6 +401,11 @@ export async function saveVideoProgress(userId, userRole, lessonId, data, ipAddr
     });
 
     await repo.checkAndUpdateCourseCompletion(userId, lesson.course_id);
+    await triggerAuthoritativeCourseCompletion({
+      userId,
+      courseId: lesson.course_id,
+      ipAddress,
+    });
   }
 
   return {
@@ -412,11 +440,18 @@ export async function completeLesson(userId, userRole, lessonId, ipAddress = nul
   });
 
   const completionResult = await repo.checkAndUpdateCourseCompletion(userId, lesson.course_id);
+  const syncResult = await triggerAuthoritativeCourseCompletion({
+    userId,
+    courseId: lesson.course_id,
+    ipAddress,
+  });
 
   return {
     lesson_id: Number(lessonId),
     completed: true,
-    course_completion: completionResult,
+    course_completion: syncResult
+      ? { ...completionResult, is_completed: Boolean(syncResult.is_course_completed) }
+      : completionResult,
   };
 }
 

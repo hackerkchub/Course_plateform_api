@@ -101,6 +101,8 @@ describe('Vidyarthiwala Production CORS & Auth Compatibility Suite', () => {
     assert.equal(res.headers.get('access-control-allow-origin'), 'https://vidyarthiwala.live');
     assert.equal(res.headers.get('access-control-allow-credentials'), 'true');
     assert.equal(res.headers.get('cross-origin-resource-policy'), 'cross-origin');
+    const exposeHeaders = (res.headers.get('access-control-expose-headers') || '').toLowerCase();
+    assert.ok(exposeHeaders.includes('content-disposition'), 'Expected Content-Disposition in exposedHeaders');
 
     const rawKeys = [];
     for (const [k] of res.headers.entries()) {

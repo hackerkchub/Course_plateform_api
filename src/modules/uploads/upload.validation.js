@@ -1,8 +1,8 @@
 import { z } from 'zod';
 
-export const uploadPurposeEnum = z.enum(['image', 'document', 'material'], {
+export const uploadPurposeEnum = z.enum(['image', 'document', 'material', 'certificate_asset'], {
   required_error: 'purpose is required',
-  invalid_type_error: "purpose must be one of 'image', 'document', or 'material'",
+  invalid_type_error: "purpose must be one of 'image', 'document', 'material', or 'certificate_asset'",
 });
 
 export const deleteUploadSchema = z.object({

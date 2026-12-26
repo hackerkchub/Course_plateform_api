@@ -1,5 +1,12 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import env from '../src/config/env.js';
+import {
+  buildDefaultStarterLayout,
+} from '../src/modules/certificates/certificate-template.service.js';
 import {
   certificateIdParamSchema,
   courseIdParamSchema,
@@ -25,11 +32,34 @@ import {
   getAdminCertificates,
   getAdminCertificateById,
   revokeCertificate,
+  syncCourseCompletionOnActivity,
+  resolveCertificateIssuancePolicy,
+  buildCertificateVerificationUrl,
+  getStudentEligibleCourses,
   checkUserCourseEligibility,
   _setActiveRepo,
   _resetRepo,
+  _setTemplateResolver,
+  _resetTemplateResolver,
+  _setNotificationEmitter,
+  _resetNotificationEmitter,
 } from '../src/modules/certificates/certificate.service.js';
-import { generateCertificatePdf } from '../src/modules/certificates/certificate-pdf.service.js';
+import {
+  generateCertificatePdf,
+  renderCertificatePdf,
+  buildCertificateRenderPayload,
+  registerCertificatePdfRenderer,
+  getRegisteredPdfRenderers,
+  CERTIFICATE_PAGE_SPEC,
+} from '../src/modules/certificates/certificate-pdf.service.js';
+import {
+  BRAND_CONFIG,
+  getVerificationBaseUrl,
+} from '../src/config/brand.js';
+import { createVerifyCertificateRateLimiter } from '../src/middleware/rateLimiter.js';
+import * as learningService from '../src/modules/learning/learning.service.js';
+import * as contentDeliveryService from '../src/modules/content-delivery/content-delivery.service.js';
+import * as assessmentService from '../src/modules/assessments/assessment.service.js';
 import * as controller from '../src/modules/certificates/certificate.controller.js';
 
 describe('Phase 8: Course Completion, Certification & Certificate Verification System Test Suite', () => {
@@ -42,11 +72,19 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
   let mockAttempts = {};
   let mockCertificates = [];
   let mockAuditLogs = [];
+  let mockInstructorAssignments = {};
+  let mockTransactionShouldFailOnAudit = false;
+  let mockEligibleQueryCalls = 0;
   let nextCertId = 100;
 
   function resetMockState() {
     mockCertificates = [];
     mockAuditLogs = [];
+    mockInstructorAssignments = {
+      50: [1], // Instructor user 50 is assigned ONLY to Course 1 (NOT Course 2 or 3)
+    };
+    mockTransactionShouldFailOnAudit = false;
+    mockEligibleQueryCalls = 0;
     nextCertId = 100;
 
     // Course 1: Standard Course (3 lessons, 1 final assessment, certificate enabled)
@@ -227,6 +265,63 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       return true;
     },
 
+    withTransaction: async (callback) => {
+      const enrollmentsSnap = structuredClone(mockEnrollments);
+      const certsSnap = structuredClone(mockCertificates);
+      const logsSnap = structuredClone(mockAuditLogs);
+      const savedNextId = nextCertId;
+      try {
+        return await callback({ tx: true });
+      } catch (err) {
+        mockEnrollments = enrollmentsSnap;
+        mockCertificates = certsSnap;
+        mockAuditLogs = logsSnap;
+        nextCertId = savedNextId;
+        throw err;
+      }
+    },
+
+    isInstructorAssignedToCourse: async (actorUserId, courseId) => {
+      const courses = mockInstructorAssignments[Number(actorUserId)] || [];
+      return courses.includes(Number(courseId));
+    },
+
+    getInstructorAssignedCourseIds: async (actorUserId) => {
+      return mockInstructorAssignments[Number(actorUserId)] || [];
+    },
+
+    findStudentEligibleCoursesData: async (userId) => {
+      mockEligibleQueryCalls++;
+      return Object.values(mockEnrollments)
+        .filter((e) => Number(e.user_id) === Number(userId))
+        .map((e) => {
+          const lessons = mockLessons[e.course_id] || [];
+          const completedSet = mockLessonProgress[`${userId}:${e.course_id}`] || new Set();
+          const assessments = mockAssessments[e.course_id] || [];
+          const requiredTyped = assessments.filter((a) =>
+            ['final_assessment', 'module_test'].includes(a.assessment_type)
+          );
+          const existingCert = mockCertificates.find(
+            (c) => Number(c.enrollment_id) === Number(e.enrollment_id)
+          );
+          return {
+            ...e,
+            existing_certificate_id: existingCert ? existingCert.id : null,
+            existing_certificate_status: existingCert ? existingCert.status : null,
+            total_lessons: lessons.length,
+            completed_lessons: completedSet.size,
+            required_typed_assessments_count: requiredTyped.length,
+            passed_typed_assessments_count: requiredTyped.filter((a) =>
+              Boolean(mockAttempts[`${userId}:${a.assessment_id}`])
+            ).length,
+            total_published_assessments_count: assessments.length,
+            passed_published_assessments_count: assessments.filter((a) =>
+              Boolean(mockAttempts[`${userId}:${a.assessment_id}`])
+            ).length,
+          };
+        });
+    },
+
     findCertificateById: async (id) => {
       return mockCertificates.find(c => c.id === Number(id)) || null;
     },
@@ -268,6 +363,12 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
         course_completed_at: data.course_completed_at,
         issued_at: data.issued_at,
         status: data.status || 'active',
+        pdf_storage_path: data.pdf_storage_path || null,
+        pdf_sha256: data.pdf_sha256 || null,
+        template_id: data.template_id || null,
+        template_version_id: data.template_version_id || null,
+        render_snapshot_json: data.render_snapshot_json || null,
+        issuance_mode: data.issuance_mode || 'auto',
         revoked_at: null,
         revoked_by: null,
         revocation_reason: null,
@@ -291,6 +392,9 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       let filtered = [...mockCertificates];
       if (filters.user_id) filtered = filtered.filter(c => c.user_id === Number(filters.user_id));
       if (filters.course_id) filtered = filtered.filter(c => c.course_id === Number(filters.course_id));
+      if (Array.isArray(filters.instructor_course_ids)) {
+        filtered = filtered.filter(c => filters.instructor_course_ids.includes(Number(c.course_id)));
+      }
       if (filters.status) filtered = filtered.filter(c => c.status === filters.status);
       if (filters.search) {
         const s = filters.search.toLowerCase();
@@ -319,7 +423,12 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       };
     },
 
-    recordCertificateAudit: async (actorId, action, certificateId, details = {}, ipAddress = null) => {
+    recordCertificateAudit: async (actorId, action, certificateId, details = {}, ipAddress = null, connection = null) => {
+      if (mockTransactionShouldFailOnAudit && action === 'issued') {
+        const err = new Error('Simulated audit log database write failure');
+        if (connection) throw err;
+        return false;
+      }
       mockAuditLogs.push({
         actorId,
         action,
@@ -332,13 +441,40 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
     },
   };
 
+  let prevUploadDir;
+  let tempUploadRoot;
+
   beforeEach(() => {
+    prevUploadDir = env.UPLOAD_DIR;
+    tempUploadRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vw-phase8-'));
+    env.UPLOAD_DIR = tempUploadRoot;
+
     resetMockState();
     _setActiveRepo(mockRepo);
+    _setTemplateResolver(async () => ({
+      source: 'default_template',
+      template_id: 1,
+      template_version_id: 1,
+      issuance_policy: 'auto',
+      version: {
+        id: 1,
+        template_id: 1,
+        version_number: 1,
+        publication_status: 'published',
+        layout_config_json: buildDefaultStarterLayout('landscape'),
+      },
+    }));
+    _setNotificationEmitter(async () => []);
   });
 
   afterEach(() => {
     _resetRepo();
+    _resetTemplateResolver();
+    _resetNotificationEmitter();
+    env.UPLOAD_DIR = prevUploadDir;
+    if (tempUploadRoot && fs.existsSync(tempUploadRoot)) {
+      fs.rmSync(tempUploadRoot, { recursive: true, force: true });
+    }
   });
 
   // -------------------------------------------------------------------------
@@ -471,7 +607,7 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       assert.equal(result.completion.is_course_completed, true);
       assert.ok(result.certificate);
       assert.equal(result.certificate.status, 'active');
-      assert.match(result.certificate.certificate_number, /^GDX-/);
+      assert.match(result.certificate.certificate_number, /^VW-/);
 
       // Verify enrollment updated
       const enrollment = mockEnrollments['10:1'];
@@ -511,13 +647,14 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
   // -------------------------------------------------------------------------
   describe('4. Certificate Number & Verification Token Generation', () => {
 
-    it('4.1 generates unique unguessable certificate numbers formatted GDX-YYYY-XXXX-XXXX-XXXX', async () => {
+    it('4.1 generates unique unguessable certificate numbers formatted VW-YYYY-XXXX-XXXX-XX (configurable prefix)', async () => {
       const num1 = await generateUniqueCertificateNumber(1);
       const num2 = await generateUniqueCertificateNumber(1);
 
       const year = new Date().getFullYear();
-      assert.match(num1, new RegExp(`^GDX-${year}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{2}`));
+      assert.match(num1, new RegExp(`^VW-${year}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{2}$`));
       assert.notEqual(num1, num2);
+      assert.ok(!num1.startsWith('GDX-'));
     });
 
     it('4.2 generates 48-character cryptographic verification tokens', () => {
@@ -579,14 +716,14 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       assert.equal(verified.certificate_number, cert.certificate_number);
     });
 
-    it('5.3 verifies revoked certificate: returns is_valid = false with status revoked and reason', async () => {
+    it('5.3 verifies revoked certificate: returns is_valid = false with status revoked without exposing internal revocation reason publicly', async () => {
       const cert = await issueCertificateForEnrollment({ enrollmentId: 101, userId: 10, courseId: 1 });
       await revokeCertificate(cert.id, 'Plagiarism verified by academic committee', 99);
 
       const verified = await verifyCertificate(cert.certificate_number);
       assert.equal(verified.is_valid, false);
       assert.equal(verified.status, 'revoked');
-      assert.equal(verified.revocation_reason, 'Plagiarism verified by academic committee');
+      assert.equal(verified.revocation_reason, undefined);
       assert.ok(verified.revoked_at);
     });
 
@@ -873,6 +1010,440 @@ describe('Phase 8: Course Completion, Certification & Certificate Verification S
       await controller.getCourseEligibilityAdmin(req, res, () => {});
       assert.equal(res.statusCode, 200);
       assert.equal(res.jsonData.data.is_certificate_eligible, true);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 10. Phase A Prerequisite Hardening & Security Controls
+  // -------------------------------------------------------------------------
+  describe('10. Phase A Prerequisite Hardening & Security Controls', () => {
+
+    it('10.1 Instructor cross-course access denied (403) while assigned course instructor allowed', async () => {
+      // Complete Course 2 for User 10 and issue via admin
+      mockLessonProgress['10:2'] = new Set([4, 5, 6, 7]);
+      mockAttempts['10:3'] = true;
+
+      const certCourse1 = await issueCertificateForEnrollment({ enrollmentId: 101, issuedBy: 99 });
+      const certCourse2 = await issueCertificateForEnrollment({ enrollmentId: 102, issuedBy: 99 });
+
+      const instructor50 = { id: 50, role: 'instructor' };
+
+      // Read-only allowed for assigned Course 1
+      const c1Details = await getAdminCertificateById(certCourse1.id, instructor50);
+      assert.equal(c1Details.id, certCourse1.id);
+      const c1Download = await downloadCertificatePdf(certCourse1.id, 50, 'instructor');
+      assert.ok(Buffer.isBuffer(c1Download.buffer));
+      const scopedList = await getAdminCertificates({}, instructor50);
+      assert.equal(scopedList.items.length, 1);
+      assert.equal(scopedList.items[0].course_id, 1);
+
+      // Section 10: Instructors are strictly read-only — cannot issue or revoke even on assigned Course 1
+      await assert.rejects(
+        () => issueCertificateForEnrollment({ enrollmentId: 101, issuedBy: 50, actor: instructor50 }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => revokeCertificate(certCourse1.id, 'Instructor revoke attempt on assigned course', 50, null, instructor50),
+        (err) => err.statusCode === 403
+      );
+
+      // Denied (403) for unassigned Course 2 across view, download, list filter, eligibility, issue, and revoke
+      await assert.rejects(
+        () => getAdminCertificateById(certCourse2.id, instructor50),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => downloadCertificatePdf(certCourse2.id, 50, 'instructor'),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => getAdminCertificates({ course_id: 2 }, instructor50),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => checkUserCourseEligibility(10, 2, instructor50),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => issueCertificateForEnrollment({ enrollmentId: 103, issuedBy: 50, actor: instructor50 }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => revokeCertificate(certCourse2.id, 'Cross-course attempt', 50, null, instructor50),
+        (err) => err.statusCode === 403
+      );
+    });
+
+    it('10.2 Student access to another student certificate download is denied (403)', async () => {
+      const cert = await issueCertificateForEnrollment({ enrollmentId: 101, userId: 10, courseId: 1 });
+
+      await assert.rejects(
+        () => downloadCertificatePdf(cert.id, 20, 'user'),
+        (err) => {
+          assert.equal(err.statusCode, 403);
+          assert.match(err.message, /permission/i);
+          return true;
+        }
+      );
+    });
+
+    it('10.3 Admin permission enforcement: respects certificates module key & super_admin bypass', async () => {
+      const cert = await issueCertificateForEnrollment({ enrollmentId: 101, userId: 10, courseId: 1 });
+      const scopedAdminNoCert = { id: 88, role: 'admin', permissions: ['dashboard', 'courses'] };
+      const scopedAdminWithCert = { id: 89, role: 'admin', permissions: ['dashboard', 'certificates'] };
+      const legacyAdmin = { id: 90, role: 'admin', permissions: null };
+      const superAdmin = { id: 99, role: 'super_admin', permissions: null };
+
+      await assert.rejects(
+        () => getAdminCertificates({}, scopedAdminNoCert),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => downloadCertificatePdf(cert.id, 88, 'admin', { permissions: scopedAdminNoCert.permissions }),
+        (err) => err.statusCode === 403
+      );
+      await assert.rejects(
+        () => revokeCertificate(cert.id, 'Unauthorized scoped admin', 88, null, scopedAdminNoCert),
+        (err) => err.statusCode === 403
+      );
+
+      assert.equal((await getAdminCertificates({}, scopedAdminWithCert)).total, 1);
+      assert.equal((await getAdminCertificateById(cert.id, legacyAdmin)).id, cert.id);
+      assert.equal((await getAdminCertificateById(cert.id, superAdmin)).id, cert.id);
+    });
+
+    it('10.4 Public verification input validation & dedicated rate limiter (429)', async () => {
+      assert.throws(() => verifyIdentifierParamSchema.parse({ identifier: '<script>alert(1)</script>' }));
+      assert.throws(() => verifyIdentifierParamSchema.parse({ identifier: 'GDX 2026 BAD' }));
+      assert.equal(
+        verifyIdentifierParamSchema.parse({ identifier: 'a'.repeat(48) }).identifier,
+        'a'.repeat(48)
+      );
+
+      const limiter = createVerifyCertificateRateLimiter({ windowMs: 60000, max: 2 });
+      const invokeLimiter = () =>
+        new Promise((resolve) => {
+          const res = {
+            statusCode: 200,
+            headers: {},
+            body: null,
+            setHeader(k, v) { this.headers[k] = v; },
+            getHeader(k) { return this.headers[k]; },
+            status(code) { this.statusCode = code; return this; },
+            json(payload) { this.body = payload; resolve({ limited: true, statusCode: this.statusCode, body: payload }); return this; },
+          };
+          limiter({ ip: '203.0.113.10', method: 'GET', path: '/verify/test', headers: {}, app: { get: () => false } }, res, () => {
+            resolve({ limited: false });
+          });
+        });
+
+      assert.equal((await invokeLimiter()).limited, false);
+      assert.equal((await invokeLimiter()).limited, false);
+      const third = await invokeLimiter();
+      assert.equal(third.limited, true);
+      assert.equal(third.statusCode, 429);
+      assert.equal(third.body.success, false);
+    });
+
+    it('10.5 Admin sees revocation reason while public verification stays sanitized', async () => {
+      const cert = await issueCertificateForEnrollment({ enrollmentId: 101, userId: 10, courseId: 1 });
+      await revokeCertificate(cert.id, 'Confidential internal audit finding', 99);
+
+      const adminView = await getAdminCertificateById(cert.id, { id: 99, role: 'super_admin' });
+      assert.equal(adminView.revocation_reason, 'Confidential internal audit finding');
+
+      const publicView = await verifyCertificate(cert.verification_token);
+      assert.equal(publicView.is_valid, false);
+      assert.equal(publicView.status, 'revoked');
+      assert.equal(publicView.revocation_reason, undefined);
+      assert.equal('revocation_reason' in publicView, false);
+    });
+
+    it('10.6 getStudentEligibleCourses filters accurately, ignores completed status alone, and runs single query', async () => {
+      // Mark Course 2 enrollment_status='completed' artificially even though lessons/assessment are incomplete!
+      mockEnrollments['10:2'].enrollment_status = 'completed';
+      // Issue certificate for Course 1 already so only Course 3 (assessment-only passed & cert enabled) remains claimable; Course 4 has certificate_enabled=false
+      await issueCertificateForEnrollment({ enrollmentId: 101, userId: 10, courseId: 1 });
+
+      const result = await getStudentEligibleCourses(10);
+      assert.equal(mockEligibleQueryCalls, 1, 'Must execute exactly one repository query');
+      assert.equal(result.eligible_count, 1);
+      assert.equal(result.eligible_courses[0].course_id, 3);
+      assert.equal(result.eligible_courses.some((c) => c.course_id === 1), false);
+      assert.equal(result.eligible_courses.some((c) => c.course_id === 2), false);
+      assert.equal(result.eligible_courses.some((c) => c.course_id === 4), false);
+
+      // Revoked certificates also stay excluded from claimable eligibility
+      await revokeCertificate(mockCertificates[0].id, 'Revoked cert test', 99);
+      const afterRevoke = await getStudentEligibleCourses(10);
+      assert.equal(afterRevoke.eligible_courses.some((c) => c.course_id === 1), false);
+    });
+
+    it('10.7 Assessment-based completion sync + automatic vs manual issuance policies', async () => {
+      // Course 2 initially incomplete (1/4 lessons, exam failed)
+      const incompleteSync = await syncCourseCompletionOnActivity({ userId: 10, courseId: 2 });
+      assert.equal(incompleteSync.is_course_completed, false);
+      assert.equal(mockEnrollments['10:2'].enrollment_status, 'active');
+      assert.equal(mockCertificates.length, 0);
+
+      // Complete all lessons in Course 2, exam STILL failed -> must NOT complete enrollment!
+      mockLessonProgress['10:2'] = new Set([4, 5, 6, 7]);
+      const lessonsOnlySync = await syncCourseCompletionOnActivity({ userId: 10, courseId: 2 });
+      assert.equal(lessonsOnlySync.is_course_completed, false);
+      assert.equal(mockEnrollments['10:2'].enrollment_status, 'active');
+      assert.equal(mockCertificates.length, 0);
+
+      // Pass required final assessment with MANUAL issuance policy -> completes enrollment without auto-issuing
+      mockAttempts['10:3'] = true;
+      const manualSync = await syncCourseCompletionOnActivity({
+        userId: 10,
+        courseId: 2,
+        issuancePolicy: 'manual',
+      });
+      assert.equal(manualSync.is_course_completed, true);
+      assert.equal(manualSync.issuance_policy, 'manual');
+      assert.equal(manualSync.certificate, null);
+      assert.equal(mockEnrollments['10:2'].enrollment_status, 'completed');
+      assert.equal(mockCertificates.length, 0);
+
+      // Calling with AUTO policy issues once cleanly
+      const autoSync = await syncCourseCompletionOnActivity({
+        userId: 10,
+        courseId: 2,
+        issuancePolicy: 'auto',
+      });
+      assert.equal(autoSync.is_course_completed, true);
+      assert.ok(autoSync.certificate);
+      assert.equal(mockCertificates.length, 1);
+
+      // Resolve policy helper checks
+      assert.equal(resolveCertificateIssuancePolicy({ certificate_issuance_policy: 'manual' }), 'manual');
+      assert.equal(resolveCertificateIssuancePolicy({}, 'manual'), 'manual');
+      assert.equal(resolveCertificateIssuancePolicy({}), 'auto');
+    });
+
+    it('10.8 Transaction rollback prevents partial enrollment completion or certificate creation on failure', async () => {
+      mockTransactionShouldFailOnAudit = true;
+
+      await assert.rejects(
+        () => finalizeCourseCompletion(10, 1, '127.0.0.1'),
+        (err) => {
+          assert.match(err.message, /Simulated audit log database write failure/);
+          return true;
+        }
+      );
+
+      // Verify full rollback of both certificate insert AND enrollment completion update
+      assert.equal(mockCertificates.length, 0);
+      assert.equal(mockEnrollments['10:1'].enrollment_status, 'active');
+      assert.equal(mockEnrollments['10:1'].completed_at, null);
+    });
+
+    it('10.9 Legacy GDX-* certificate lookup compatibility & token-based verification_url', async () => {
+      mockCertificates.push({
+        id: 500,
+        certificate_number: 'GDX-2025-1111-2222-33',
+        verification_token: 'legacytoken0123456789abcdef0123456789abcdef01234',
+        enrollment_id: 999,
+        user_id: 10,
+        course_id: 1,
+        student_name_snapshot: 'Legacy Graduate',
+        course_name_snapshot: 'Legacy Bootcamp',
+        organization_snapshot: 'Vidyarthiwala',
+        instructor_name_snapshot: 'Founder Mentor',
+        course_completed_at: '2025-05-01T00:00:00Z',
+        issued_at: '2025-05-01T00:00:00Z',
+        status: 'active',
+        revoked_at: null,
+        revoked_by: null,
+        revocation_reason: null,
+        course_slug: 'legacy-bootcamp',
+      });
+
+      const byLegacyNum = await verifyCertificate('GDX-2025-1111-2222-33');
+      assert.equal(byLegacyNum.is_valid, true);
+      assert.equal(byLegacyNum.certificate_number, 'GDX-2025-1111-2222-33');
+
+      const byLegacyToken = await verifyCertificate('legacytoken0123456789abcdef0123456789abcdef01234');
+      assert.equal(byLegacyToken.is_valid, true);
+
+      const details = await getStudentCertificateById(500, 10);
+      assert.equal(
+        details.verification_url,
+        `${getVerificationBaseUrl()}/legacytoken0123456789abcdef0123456789abcdef01234`
+      );
+      assert.equal(
+        buildCertificateVerificationUrl({ certificate_number: 'VW-2026-1', verification_token: 'tok99' }),
+        `${getVerificationBaseUrl()}/tok99`
+      );
+
+      // Configurable prefix check
+      const originalPrefix = BRAND_CONFIG.certificatePrefix;
+      try {
+        BRAND_CONFIG.certificatePrefix = 'VWA';
+        const customNum = await generateUniqueCertificateNumber(1);
+        assert.match(customNum, /^VWA-\d{4}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{2}$/);
+      } finally {
+        BRAND_CONFIG.certificatePrefix = originalPrefix;
+      }
+    });
+
+    it('10.10 PDF architecture preparation: page spec, normalized payload, and pluggable renderer registry', async () => {
+      assert.equal(CERTIFICATE_PAGE_SPEC.A4_LANDSCAPE.widthPt, 842);
+      assert.equal(CERTIFICATE_PAGE_SPEC.A4_LANDSCAPE.heightPt, 595);
+      assert.ok(getRegisteredPdfRenderers().includes('legacy-static-v1'));
+
+      const payload = buildCertificateRenderPayload({
+        certificate_number: 'VW-2026-ABCD-1234-EF',
+        verification_token: 'abcdef0123456789abcdef0123456789abcdef0123456789',
+        student_name_snapshot: 'Ananya Sharma',
+        course_name_snapshot: 'Full Stack Engineering',
+      });
+      assert.ok(payload.verification_url.endsWith('/abcdef0123456789abcdef0123456789abcdef0123456789'));
+      assert.equal(payload.qr_payload, payload.verification_url);
+
+      // Verify pluggable custom renderer hook (future PDFKit + QRCode adapter contract)
+      registerCertificatePdfRenderer('mock-pdfkit-qr-test', (renderPayload) =>
+        Buffer.from(`%PDF-1.7\n%MOCK-QR:${renderPayload.qr_payload}\n%%EOF`, 'utf8')
+      );
+      const rendered = await renderCertificatePdf(
+        {
+          certificate_number: 'VW-2026-ABCD-1234-EF',
+          verification_token: 'abcdef0123456789abcdef0123456789abcdef0123456789',
+        },
+        { engine: 'mock-pdfkit-qr-test' }
+      );
+      assert.ok(Buffer.isBuffer(rendered));
+      assert.match(rendered.toString('utf8'), /MOCK-QR:.*abcdef0123456789/);
+    });
+
+    it('10.11 Cross-module completion hooks: learning, content-delivery, and assessment evaluation trigger authoritative completion & prevent false completion', async () => {
+      // Scenario: Student completes all lessons via learning/content-delivery while Final Assessment is still unpassed,
+      // then passes Final Assessment via assessmentService -> triggers authoritative completion & certificate issuance.
+      learningService._setActiveRepo({
+        getStudentEnrollment: async () => ({
+          id: 102,
+          user_id: 10,
+          course_id: 2,
+          enrollment_status: 'active',
+        }),
+        getLessonWithCourseInfo: async () => ({
+          lesson_id: 7,
+          lesson_title: 'Lesson 7',
+          duration_seconds: 120,
+          lesson_is_published: 1,
+          module_is_published: 1,
+          course_id: 2,
+          course_name: 'Advanced Python Architectures',
+        }),
+        getLessonProgress: async () => null,
+        upsertLessonProgress: async () => {
+          mockLessonProgress['10:2'] = new Set([4, 5, 6, 7]);
+          return { completed: 1, last_position_seconds: 120, updated_at: new Date().toISOString() };
+        },
+        checkAndUpdateCourseCompletion: async () => ({
+          is_completed: false,
+          total_lessons: 4,
+          completed_lessons: 4,
+        }),
+        recordLearningActivity: async () => true,
+      });
+
+      contentDeliveryService._setActiveRepo({
+        getLessonWithCourseInfo: async () => ({
+          lesson_id: 7,
+          lesson_title: 'Lesson 7',
+          duration_seconds: 120,
+          is_published: 1,
+          module_is_published: 1,
+          course_id: 2,
+          course_name: 'Advanced Python Architectures',
+          course_status: 'published',
+        }),
+        getStudentEnrollment: async () => ({
+          id: 102,
+          enrollment_status: 'active',
+        }),
+        isStudentEnrolledInCourse: async () => ({
+          enrolled: true,
+          enrollment_status: 'active',
+        }),
+        markLessonProgressCompleted: async () => true,
+        checkAndUpdateCourseCompletion: async () => ({
+          is_completed: false,
+          total_lessons: 4,
+          completed_lessons: 4,
+        }),
+        recordLearningActivity: async () => true,
+      });
+
+      let mockAttemptState = {
+        id: 901,
+        assessment_id: 3,
+        user_id: 10,
+        status: 'in_progress',
+        total_marks: 100,
+        is_passed: false,
+      };
+
+      assessmentService._setActiveRepo({
+        findAttemptById: async () => ({ ...mockAttemptState }),
+        findAssessmentById: async () => ({
+          id: 3,
+          course_id: 2,
+          title: 'Python Capstone Exam',
+          assessment_type: 'final_assessment',
+          passing_percentage: 70,
+          show_results_immediately: true,
+          show_correct_answers: false,
+          show_explanations: false,
+        }),
+        getAssessmentQuestions: async () => [
+          {
+            question_id: 1,
+            question_type: 'single_choice',
+            correct_answer: 'opt_a',
+            marks: 100,
+          },
+        ],
+        getAttemptAnswers: async () => [
+          { question_id: 1, student_answer: 'opt_a', is_evaluated: true, marks_awarded: 100 },
+        ],
+        recordAnswerEvaluation: async () => true,
+        updateAttemptStatus: async (_id, updates) => {
+          Object.assign(mockAttemptState, updates);
+          if (updates.status === 'evaluated' && updates.is_passed) {
+            mockAttempts['10:3'] = true;
+          }
+          return true;
+        },
+        getAttemptDetails: async () => null,
+      });
+
+      try {
+        // 1. Completing final lesson via learningService does NOT complete enrollment because assessment 3 isn't passed yet
+        const learnRes = await learningService.completeLesson(10, 2, 7, {}, '127.0.0.1');
+        assert.equal(learnRes.course_completed, false);
+        assert.equal(mockEnrollments['10:2'].enrollment_status, 'active');
+        assert.equal(mockCertificates.length, 0);
+
+        // 2. Completing lesson via contentDeliveryService also respects required assessment gate
+        const contentRes = await contentDeliveryService.completeLesson(10, 'user', 7, '127.0.0.1');
+        assert.equal(contentRes.course_completion.is_completed, false);
+        assert.equal(mockEnrollments['10:2'].enrollment_status, 'active');
+        assert.equal(mockCertificates.length, 0);
+
+        // 3. Evaluating final assessment as passed automatically completes enrollment & issues certificate cleanly!
+        await assessmentService.autoEvaluateAndCloseAttempt(901, 'submitted');
+        assert.equal(mockEnrollments['10:2'].enrollment_status, 'completed');
+        assert.equal(mockCertificates.length, 1);
+        assert.equal(mockCertificates[0].course_id, 2);
+        assert.match(mockCertificates[0].certificate_number, /^VW-/);
+      } finally {
+        learningService._resetRepo();
+        contentDeliveryService._resetRepo();
+        assessmentService._resetRepo();
+      }
     });
   });
 
