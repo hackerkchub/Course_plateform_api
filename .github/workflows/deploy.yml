@@ -159,3 +159,14 @@ jobs:
             **/powershell.cmd
             **/*.tmp
             **/*.temp
+
+      - name: Setup Node.js 22 for Signed Migration Trigger
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Signed Remote Production Migrations & Default Certificate Seed
+        env:
+          MIGRATION_SIGNING_SECRET: ${{ secrets.MIGRATION_SIGNING_SECRET }}
+          PROD_API_URL: ${{ secrets.PROD_API_URL || 'https://api.vidyarthiwala.live' }}
+        run: node scripts/trigger-remote-migrations.mjs

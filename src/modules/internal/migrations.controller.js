@@ -1,14 +1,18 @@
 import logger from '../../config/logger.js';
 import { sendSuccess } from '../../utils/response.js';
 import { runMigrations, getMigrationStatus } from '../../../migrations/runner.js';
+import { seedDefaultCertificateTemplate } from '../../../seeds/002_default_certificate_template.js';
 
-let activeRunner = {
+const defaultRunner = {
   runMigrations,
   getMigrationStatus,
+  seedDefaultCertificateTemplate,
 };
 
+let activeRunner = { ...defaultRunner };
+
 export function setMigrationRunnerForTesting(customRunner) {
-  activeRunner = customRunner || { runMigrations, getMigrationStatus };
+  activeRunner = customRunner || { ...defaultRunner };
 }
 
 export async function getInternalMigrationStatus(req, res, next) {
@@ -50,6 +54,19 @@ export async function runInternalMigrations(req, res) {
       silent: true,
     });
 
+    let defaultTemplateSeed = null;
+    if (!dryRun && typeof activeRunner.seedDefaultCertificateTemplate === 'function') {
+      const seedResult = await activeRunner.seedDefaultCertificateTemplate();
+      if (seedResult) {
+        defaultTemplateSeed = {
+          success: Boolean(seedResult.success),
+          action: seedResult.action || null,
+          templateId: seedResult.templateId ?? null,
+          versionId: seedResult.versionId ?? null,
+        };
+      }
+    }
+
     logger.info({
       msg: '[InternalMigrations] Migration execution completed',
       database: result.database,
@@ -57,6 +74,7 @@ export async function runInternalMigrations(req, res) {
       appliedCount: result.appliedCount,
       pendingCount: result.pendingCount ?? 0,
       batch: result.batch ?? null,
+      defaultTemplateSeed,
     });
 
     return sendSuccess(
@@ -80,6 +98,7 @@ export async function runInternalMigrations(req, res) {
         missingChecksumCount: result.missingChecksumCount ?? (result.missingChecksums?.length || 0),
         checksumWarnings: result.checksumWarnings || result.checksumMismatches || [],
         tableCount: result.tableCount ?? null,
+        defaultTemplateSeed,
       },
       200
     );

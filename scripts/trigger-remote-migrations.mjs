@@ -70,8 +70,14 @@ async function checkHealth(baseUrl) {
   console.log(`✅ Health & DB checks passed on ${baseUrl} (db=${dbJson.data.database}, latency=${dbJson.data.latencyMs}ms)`);
 }
 
-async function waitForEndpointReady(baseUrl, secret, maxAttempts = 12, delayMs = 5000) {
-  console.log(`⏳ Waiting for Passenger to reload ${baseUrl}/api/internal/migrations/status...`);
+async function waitForEndpointReady(baseUrl, secret, maxAttempts = 18, delayMs = 5000) {
+  console.log(`⏳ Triggering Passenger warm-up & waiting for ${baseUrl}/api/internal/migrations/status...`);
+  try {
+    await fetch(`${baseUrl}/api/health`);
+  } catch {
+    // Ignore transient warm-up error while Passenger recycles worker
+  }
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
       const res = await signedRequest({
@@ -86,13 +92,19 @@ async function waitForEndpointReady(baseUrl, secret, maxAttempts = 12, delayMs =
         return res.body;
       }
 
-      if (res.status === 401 || res.status === 403 || res.status === 503) {
+      if (res.status === 401 || res.status === 403) {
         throw new Error(`Migration endpoint rejected request (HTTP ${res.status}): ${JSON.stringify(res.body)}`);
+      }
+
+      if (res.status === 503 && res.body?.message === 'Internal migration endpoint is not configured') {
+        throw new Error(`Migration endpoint is unconfigured on target server (set MIGRATION_SIGNING_SECRET in cPanel env & restart): ${JSON.stringify(res.body)}`);
       }
 
       console.log(`   Attempt ${attempt}/${maxAttempts}: HTTP ${res.status} — waiting ${delayMs / 1000}s...`);
     } catch (err) {
-      if (err.message.includes('rejected request')) throw err;
+      if (err.message.includes('rejected request') || err.message.includes('unconfigured on target server')) {
+        throw err;
+      }
       console.log(`   Attempt ${attempt}/${maxAttempts}: ${err.message} — waiting ${delayMs / 1000}s...`);
     }
 

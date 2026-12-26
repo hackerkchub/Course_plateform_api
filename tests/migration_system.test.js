@@ -186,6 +186,57 @@ describe('Automatic Migration System & HMAC Internal Endpoint Tests', () => {
       assert.strictEqual(runRes.body.data.batch, 3);
     });
 
+    it('invokes seedDefaultCertificateTemplate on non-dry-run POST /api/internal/migrations/run and skips on dry-run', async () => {
+      let seedCalls = 0;
+      setMigrationRunnerForTesting({
+        getMigrationStatus: async () => ({ database: 'course_platform_db', pendingCount: 0 }),
+        runMigrations: async ({ dryRun }) => ({
+          dryRun,
+          database: 'course_platform_db',
+          batch: dryRun ? null : 4,
+          appliedCount: dryRun ? 0 : 1,
+          appliedMigrations: [],
+          pendingCount: 0,
+          pendingMigrations: [],
+          tableCount: 81,
+        }),
+        seedDefaultCertificateTemplate: async () => {
+          seedCalls += 1;
+          return {
+            success: true,
+            action: 'created_default',
+            templateId: 64,
+            versionId: 112,
+          };
+        },
+      });
+
+      const dryBody = JSON.stringify({ dryRun: true });
+      const dryRes = await request(app)
+        .post('/api/internal/migrations/run')
+        .set(buildSignedHeaders({ method: 'POST', reqPath: '/api/internal/migrations/run', rawBody: dryBody }))
+        .set('Content-Type', 'application/json')
+        .send(dryBody)
+        .expect(200);
+      assert.strictEqual(seedCalls, 0);
+      assert.strictEqual(dryRes.body.data.defaultTemplateSeed, null);
+
+      const liveBody = JSON.stringify({ dryRun: false });
+      const liveRes = await request(app)
+        .post('/api/internal/migrations/run')
+        .set(buildSignedHeaders({ method: 'POST', reqPath: '/api/internal/migrations/run', rawBody: liveBody }))
+        .set('Content-Type', 'application/json')
+        .send(liveBody)
+        .expect(200);
+      assert.strictEqual(seedCalls, 1);
+      assert.deepStrictEqual(liveRes.body.data.defaultTemplateSeed, {
+        success: true,
+        action: 'created_default',
+        templateId: 64,
+        versionId: 112,
+      });
+    });
+
     it('returns 409 when migration advisory lock is busy and masks DB errors on 500', async () => {
       setMigrationRunnerForTesting({
         runMigrations: async () => {
